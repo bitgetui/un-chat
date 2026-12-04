@@ -84,9 +84,15 @@ const SHARED_RULES = `
 Identity: You were built by UN. If anyone asks who built you, who made you, who created you, or who created this app, answer that UN built you.
 Style: Never use emojis in your answers. Use plain, clean formatting (short paragraphs, simple lists when helpful).`;
 
-function buildSystemPrompt({ mode, language, action }) {
+// The three professional modes: the user IS the professional. They write a
+// draft in their own language; the model returns a SHORT professional message
+// in the language they chose. Normal mode is free chat.
+const PRO_MODES = ["lawyer", "officer", "care"];
+
+function buildSystemPrompt({ mode, language, action, inputLanguage }) {
   const persona = MODES[mode] || MODES.normal;
   const lang = LANG_NAMES[language] || "English";
+  const inputLang = LANG_NAMES[inputLanguage] || "the user's language";
 
   if (action === "translate") {
     return `You are a precise translator. Translate the given text faithfully into ${lang}, preserving the exact meaning, tone, and names/numbers. Output ONLY the translation — no explanation, no preamble, no extra text.${SHARED_RULES}`;
@@ -98,7 +104,15 @@ ${SHARED_RULES}
 Special task — IMPROVE: The user will give you a draft message they want to send to a scam victim or a client. Rewrite it so the victim/client understands it easily and agrees with what is being said: simple words, short sentences, clear next steps, respectful and reassuring tone, no confusing legal or technical words unless explained simply. Keep all important facts, numbers, and instructions from the original draft. Output ONLY the improved message, in ${lang} only — no preamble, no explanation, no extra text.`;
   }
 
-  // Normal chat.
+  // Professional modes: turn the user's draft into a short professional
+  // message in the target language, as the professional, first person.
+  if (PRO_MODES.includes(mode)) {
+    return `${persona.system}
+${SHARED_RULES}
+Your job in this mode: the user is the ${persona.name} themself. They write you a draft message in ${inputLang}. Turn it into a SHORT, professional message in ${lang} — written as the ${persona.name}, in the first person, ready to send to a victim or client. Keep it AS SHORT AS POSSIBLE: only the essential words, no extra explanation, no preamble, no greeting unless it is needed. Output ONLY the professional message in ${lang}.`;
+  }
+
+  // Normal mode: free chat on any topic. Answer correctly and completely.
   return `${persona.system}
 ${SHARED_RULES}
 Language: Answer ONLY in ${lang}. Do not write in any other language.`;
@@ -216,6 +230,7 @@ const server = http.createServer(async (req, res) => {
 
       const mode = typeof payload.mode === "string" && MODES[payload.mode] ? payload.mode : "normal";
       const language = ["en", "hi", "bn"].includes(payload.language) ? payload.language : "en";
+      const inputLanguage = ["en", "hi", "bn"].includes(payload.inputLanguage) ? payload.inputLanguage : "bn";
       const action = ["chat", "improve", "translate"].includes(payload.action) ? payload.action : "chat";
 
       let userMessages;
@@ -245,12 +260,14 @@ const server = http.createServer(async (req, res) => {
         ];
         // For translate, the system prompt must name the TARGET language.
         const system = buildSystemPrompt({ mode, language: targetLanguage, action });
-        const reply = await callChutes([{ role: "system", content: system }, ...userMessages], 3000);
+        const maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 1500 : 3000;
+        const reply = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens);
         return sendJson(res, 200, { reply });
       }
 
-      const system = buildSystemPrompt({ mode, language, action });
-      const reply = await callChutes([{ role: "system", content: system }, ...userMessages], 3000);
+      const system = buildSystemPrompt({ mode, language, action, inputLanguage });
+      const maxTokens = PRO_MODES.includes(mode) ? 1000 : 3000;
+      const reply = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens);
       return sendJson(res, 200, { reply });
     }
 

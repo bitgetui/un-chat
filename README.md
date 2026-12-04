@@ -15,11 +15,18 @@ No login. The API key is kept server-side only — it is never sent to the brows
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
 
-Features: "Answer in" dropdown (English / Hindi / Bangla, default English — one
-language only, so answers come fast), an **Improve** button that rewrites your draft
-so a scam victim/client understands it easily and agrees, and a **Translate** action
-that translates the last answer to English, Hindi, or Bangla. If anyone asks who
-built it, every mode answers "UN built it".
+How the professional modes work (Lawyer / IT Officer / Wedom Care): the user IS
+the professional. They write a draft in their own language ("I wrote in" —
+English / Hindi / Bangla, default Bangla) and get a SHORT professional reply in
+the language they choose ("Answer in" — English / Hindi / Bangla, default
+English), written as the professional, ready to send to a victim or client.
+Normal mode is free chat on any topic — ask anything, get a correct, complete
+answer in the language you choose.
+
+Features: an **Improve** button that rewrites your draft so a scam victim/client
+understands it easily and agrees, and a **Translate** action that translates the
+last answer to English, Hindi, or Bangla. If anyone asks who built it, every mode
+answers "UN built it".
 
 ## Run locally
 
