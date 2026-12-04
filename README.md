@@ -1,1 +1,62 @@
-# un-chat
+# UN Chat
+
+Chat-only web app with 4 persona modes on the Chutes GLM 5.3 Flash Uncensored API.
+No login. The API key is kept server-side only — it is never sent to the browser.
+
+## Modes
+
+1. **Cyber Lawyer** — senior Indian cyber-law expert (IT Act 2000, BNS, DPDP Act,
+   cybercrime.gov.in, 1930 helpline, FIR, evidence, chargeback). Speaks as "I am your cyber lawyer".
+2. **IT Officer** — Cyber Crime India investigating officer, procedural and authoritative.
+3. **Wedom Care** — Wedom Capital customer-care agent (generic persona — company
+   details unknown; refine the prompt in `server.js` when details are available).
+4. **Normal** — general expert assistant (research, coding, websites, translation).
+
+Each mode fully becomes the persona (first person) and keeps its own conversation
+history (stored in the browser's localStorage, per mode).
+
+Features: "Answer in" dropdown (English / Hindi / Bangla, default English — one
+language only, so answers come fast), an **Improve** button that rewrites your draft
+so a scam victim/client understands it easily and agrees, and a **Translate** action
+that translates the last answer to English, Hindi, or Bangla. If anyone asks who
+built it, every mode answers "UN built it".
+
+## Run locally
+
+```bash
+# 1. Get a Chutes API key: https://chutes.ai → API Keys → Create Key
+# 2. Set it as an environment variable (never put the real key in a file):
+export CHUTES_API_KEY=cpk_your_key_here
+
+# 3. Start the server (Node 18+ required, no dependencies to install):
+node server.js
+#    or with a custom port:
+PORT=8080 node server.js
+```
+
+Open http://localhost:3000 in your browser (mobile and laptop both work).
+
+## Deploy
+
+Works on any host that runs Node.js (VPS, Render, Railway, Fly.io, etc.):
+
+1. Copy this folder to the server.
+2. Set the environment variables on the host (do NOT commit a `.env` file
+   with a real key):
+   - `CHUTES_API_KEY` — your Chutes API key (required)
+   - `PORT` — the port to listen on (default 3000)
+3. Start it: `node server.js` (or `npm start`).
+4. Put it behind HTTPS (reverse proxy / the platform's TLS) before sharing
+   the link.
+
+The server serves the frontend and the `/api/chat` endpoint. The key never
+leaves the server.
+
+## Files
+
+- `server.js` — zero-dependency Node server (static files + `/api/chat` proxy to Chutes)
+- `public/index.html` — the chat UI
+- `public/styles.css` — iOS glass style
+- `public/app.js` — chat logic (modes, history, Improve, Translate)
+- `package.json` — no dependencies
+- `.env.example` — placeholder only, never a real key

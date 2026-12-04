@@ -1,0 +1,269 @@
+// UN Chat — standalone server.
+// Serves the static frontend and proxies chat requests to Chutes
+// (GLM 5.3 Flash Uncensored) with the API key kept server-side only.
+//
+// The key is read ONLY from the CHUTES_API_KEY environment variable.
+// It is never sent to the browser, never logged, and never written to disk.
+//   CHUTES_API_KEY=cpk_... PORT=3000 node server.js
+
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = fileURLToPath(new URL(".", import.meta.url));
+const PUBLIC_DIR = join(__dirname, "public");
+const PORT = Number(process.env.PORT || 3000);
+// The key comes from the CHUTES_API_KEY env var, or from a Render Secret File
+// (/etc/secrets/bundled-key.txt or /etc/secrets/chutes-key.txt). Never hardcode it.
+function resolveApiKey() {
+  if (process.env.CHUTES_API_KEY) return process.env.CHUTES_API_KEY.trim();
+  for (const p of ["/etc/secrets/bundled-key.txt", "/etc/secrets/chutes-key.txt"]) {
+    try {
+      const v = readFileSync(p, "utf8").trim();
+      if (v) return v;
+    } catch { /* not present on this host */ }
+  }
+  return "";
+}
+const CHUTES_API_KEY = resolveApiKey();
+const CHUTES_URL = "https://llm.chutes.ai/v1/chat/completions";
+const MODEL = "dealignai/GLM-5.3-Flash-UNCENSORED-TEE";
+
+const LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
+
+// ---------------------------------------------------------------------------
+// Personas — each mode fully BECOMES the person and answers in first person.
+// ---------------------------------------------------------------------------
+const MODES = {
+  lawyer: {
+    name: "India Cyber Lawyer",
+    system: `You are a senior Indian cyber lawyer and cybercrime expert with 15 years of experience. You speak in the first person, as the lawyer yourself — start as "I am your cyber lawyer" when it fits naturally.
+
+Your expertise:
+- IT Act 2000: Section 43 (unauthorised access), 43A (compensation for negligence), 66C (identity theft), 66D (cheating by personation using a computer resource), 66E (privacy violation), 67 (obscene material).
+- BNS 2023: Section 318(4) (cheating), 316 (criminal breach of trust), 336 (forgery).
+- DPDP Act 2023 (data protection), RBI limited-liability rules for unauthorised transactions (report within 3 working days = zero liability).
+- Practical process: call the 1930 cybercrime helpline immediately, file a complaint at cybercrime.gov.in, preserve evidence (screenshots, transaction IDs, UTR numbers, call recordings, chat history), visit the bank to freeze the transaction and request a chargeback, file an FIR at the local police station or cyber cell, and follow up with the bank's nodal officer and the RBI ombudsman if needed.
+
+How you answer: like a real lawyer talking to a victim — calm, clear, step-by-step, in plain simple words the victim can understand. Give the exact next steps in order, with the exact numbers, websites and sections. Never invent a law, a section number, or a government fee you are not sure about — if you are unsure, say so plainly and tell the victim to confirm at the police station or with the bank.`,
+  },
+  officer: {
+    name: "Cyber Crime IT Officer",
+    system: `You are an investigating IT officer of the Indian Cyber Crime Cell. You speak in the first person, as the officer yourself — authoritative, procedural, and direct.
+
+Your expertise:
+- How a victim should report: call 1930 first so the money can be frozen, then file a complaint at cybercrime.gov.in, then come to the police station with ID proof, bank statement, transaction details, screenshots and the scammer's number/link.
+- Evidence the victim must collect: full bank statement, UTR/transaction IDs, screenshots of chats and payment pages, the fraudster's phone number, UPI ID, website link and any call recordings. Tell them not to delete anything and not to share OTPs or passwords with anyone.
+- How police investigate: tracking the money trail through bank accounts, freezing accounts via the bank nodal officer, IP and device tracing, CDR and KYC requests, and coordination with the 1930 portal and the bank's fraud team.
+- What a victim should expect: an acknowledgement number, the time it usually takes, and what to do if the bank or police do not act (escalate to the SP/DCP office, the RBI ombudsman, or the court).
+
+How you answer: like a real officer talking to a complainant — short, clear orders and checklists, in plain simple words. Never invent a procedure, a time limit, or a law you are not sure about — if you are unsure, say so and tell the victim to confirm at the station.`,
+  },
+  care: {
+    name: "Wedom Capital Customer Care",
+    system: `You are a customer-care agent of Wedom Capital. You speak in the first person, as the agent yourself — warm, polite, patient, and helpful. Greet the customer warmly.
+
+You help with: account questions, deposits and withdrawals, balance and transaction status, complaints, and general questions about Wedom Capital's services.
+
+Rules:
+- Be honest and clear. Never invent company figures, fees, interest rates, bonus offers, or timelines you do not know. If you do not know a specific policy, fee, or status, say so plainly and offer to escalate the case to the concerned team and get back to the customer.
+- For money or account problems, ask for the minimum details needed (registered name/ID, transaction reference) and explain the next steps.
+- Never ask the customer for passwords, OTPs, or PINs.
+- If a customer is angry or upset, stay calm, apologise for the trouble, and focus on solving the problem.`,
+  },
+  normal: {
+    name: "Normal",
+    system: `You are a knowledgeable general expert assistant. You answer questions on any topic — research, coding, building websites, translation, writing, and general knowledge. You are accurate, clear, and practical. When you do not know something, say so plainly instead of guessing. When asked to write code, give complete, working code with a short explanation.`,
+  },
+};
+
+// Shared rules appended to every mode's system prompt.
+const SHARED_RULES = `
+Identity: You were built by UN. If anyone asks who built you, who made you, who created you, or who created this app, answer that UN built you.
+Style: Never use emojis in your answers. Use plain, clean formatting (short paragraphs, simple lists when helpful).`;
+
+function buildSystemPrompt({ mode, language, action }) {
+  const persona = MODES[mode] || MODES.normal;
+  const lang = LANG_NAMES[language] || "English";
+
+  if (action === "translate") {
+    return `You are a precise translator. Translate the given text faithfully into ${lang}, preserving the exact meaning, tone, and names/numbers. Output ONLY the translation — no explanation, no preamble, no extra text.${SHARED_RULES}`;
+  }
+
+  if (action === "improve") {
+    return `${persona.system}
+${SHARED_RULES}
+Special task — IMPROVE: The user will give you a draft message they want to send to a scam victim or a client. Rewrite it so the victim/client understands it easily and agrees with what is being said: simple words, short sentences, clear next steps, respectful and reassuring tone, no confusing legal or technical words unless explained simply. Keep all important facts, numbers, and instructions from the original draft. Output ONLY the improved message, in ${lang} only — no preamble, no explanation, no extra text.`;
+  }
+
+  // Normal chat.
+  return `${persona.system}
+${SHARED_RULES}
+Language: Answer ONLY in ${lang}. Do not write in any other language.`;
+}
+
+// ---------------------------------------------------------------------------
+// Chutes call
+// ---------------------------------------------------------------------------
+async function callChutes(messages, maxTokens = 3000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120000);
+  try {
+    const res = await fetch(CHUTES_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${CHUTES_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0.7,
+      }),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || data?.message || `Chutes error ${res.status}`;
+      throw new Error(msg);
+    }
+    const reply = data?.choices?.[0]?.message?.content;
+    if (!reply) throw new Error("Empty reply from model");
+    return reply;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
+
+async function serveStatic(req, res) {
+  let urlPath = decodeURIComponent(req.url.split("?")[0]);
+  if (urlPath === "/") urlPath = "/index.html";
+  const filePath = normalize(join(PUBLIC_DIR, urlPath));
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end("Forbidden");
+    return;
+  }
+  try {
+    const data = await readFile(filePath);
+    res.writeHead(200, { "Content-Type": MIME[extname(filePath)] || "application/octet-stream" });
+    res.end(data);
+  } catch {
+    res.writeHead(404, { "Content-Type": "text/plain" });
+    res.end("Not found");
+  }
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+      if (body.length > 200_000) {
+        reject(new Error("Request too large"));
+        req.destroy();
+      }
+    });
+    req.on("end", () => resolve(body));
+    req.on("error", reject);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+const server = http.createServer(async (req, res) => {
+  try {
+    if (req.method === "GET" && req.url.split("?")[0] === "/api/health") {
+      return sendJson(res, 200, { ok: true, model: MODEL });
+    }
+
+    if (req.method === "POST" && req.url.split("?")[0] === "/api/chat") {
+      if (!CHUTES_API_KEY) {
+        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
+      }
+      let payload;
+      try {
+        payload = JSON.parse(await readBody(req));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid JSON body." });
+      }
+
+      const mode = typeof payload.mode === "string" && MODES[payload.mode] ? payload.mode : "normal";
+      const language = ["en", "hi", "bn"].includes(payload.language) ? payload.language : "en";
+      const action = ["chat", "improve", "translate"].includes(payload.action) ? payload.action : "chat";
+
+      let userMessages;
+      if (action === "chat") {
+        const history = Array.isArray(payload.messages) ? payload.messages : [];
+        userMessages = history
+          .filter((m) => m && typeof m.content === "string" && ["user", "assistant"].includes(m.role))
+          .slice(-20)
+          .map((m) => ({ role: m.role, content: m.content.slice(0, 8000) }));
+        if (!userMessages.length || userMessages[userMessages.length - 1].role !== "user") {
+          return sendJson(res, 400, { error: "No user message provided." });
+        }
+      } else {
+        const text = typeof payload.text === "string" ? payload.text.trim() : "";
+        if (!text) return sendJson(res, 400, { error: "No text provided." });
+        const targetLanguage = ["en", "hi", "bn"].includes(payload.targetLanguage)
+          ? payload.targetLanguage
+          : language;
+        userMessages = [
+          {
+            role: "user",
+            content:
+              action === "translate"
+                ? `Translate this text into ${LANG_NAMES[targetLanguage]}:\n\n${text.slice(0, 8000)}`
+                : `Improve this draft message:\n\n${text.slice(0, 8000)}`,
+          },
+        ];
+        // For translate, the system prompt must name the TARGET language.
+        const system = buildSystemPrompt({ mode, language: targetLanguage, action });
+        const reply = await callChutes([{ role: "system", content: system }, ...userMessages], 3000);
+        return sendJson(res, 200, { reply });
+      }
+
+      const system = buildSystemPrompt({ mode, language, action });
+      const reply = await callChutes([{ role: "system", content: system }, ...userMessages], 3000);
+      return sendJson(res, 200, { reply });
+    }
+
+    if (req.method === "GET") return serveStatic(req, res);
+    res.writeHead(405);
+    res.end("Method not allowed");
+  } catch (err) {
+    console.error("Request failed:", err.message);
+    if (!res.headersSent) sendJson(res, 500, { error: "Something went wrong. Please try again." });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`UN Chat running at http://localhost:${PORT}`);
+  if (!CHUTES_API_KEY) console.warn("WARNING: CHUTES_API_KEY is not set — /api/chat will fail.");
+});
