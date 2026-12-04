@@ -136,6 +136,17 @@ body {
   color: var(--accent);
   margin-bottom: 4px;
 }
+.copy-btn {
+  display: block;
+  margin-top: 8px;
+  font-family: inherit; font-size: 12px; font-weight: 700;
+  padding: 5px 11px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: none; border-radius: 999px;
+  cursor: pointer;
+}
+.copy-btn:hover { background: rgba(0, 122, 255, 0.22); }
 .msg.typing { color: var(--muted); font-style: italic; }
 .empty-hint {
   align-self: center;

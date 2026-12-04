@@ -3,15 +3,16 @@
 //
 // Professional modes (Lawyer / IT Officer / Wedom Care): the user IS the
 // professional. They write a draft in their own language ("I wrote in") and
-// get a SHORT professional reply in the language they choose ("Answer in").
-// Normal mode is free chat on any topic.
+// get a professional reply in the language they choose ("Answer in") —
+// complete and clear, as long as the message needs, never so short that the
+// main point is lost. Normal mode is free chat on any topic.
 (function () {
   "use strict";
 
   var MODES = {
-    lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose." },
-    officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose." },
-    care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose." },
+    lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a professional reply in the language you choose — complete and clear, as long as the message needs." },
+    officer: { name: "IT Officer", subtitle: "Write your draft — get a professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a professional reply in the language you choose — complete and clear, as long as the message needs." },
+    care: { name: "Wedom Care", subtitle: "Write your draft — get a professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a professional reply in the language you choose — complete and clear, as long as the message needs." },
     normal: { name: "Normal", subtitle: "Ask anything", placeholder: "Ask anything...", hint: "You are chatting with the Normal expert. Type a message below to start." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
@@ -74,9 +75,46 @@
       if (m.tag) html += '<span class="tag">' + escapeHtml(m.tag) + "</span>";
       html += escapeHtml(m.content);
       div.innerHTML = html;
+      if (m.role === "assistant") {
+        var copyBtn = document.createElement("button");
+        copyBtn.className = "copy-btn";
+        copyBtn.type = "button";
+        copyBtn.textContent = "Copy";
+        copyBtn.addEventListener("click", function () {
+          copyText(m.content, copyBtn);
+        });
+        div.appendChild(copyBtn);
+      }
       chatBox.appendChild(div);
     });
     chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) { /* ignore */ }
+    document.body.removeChild(ta);
+  }
+
+  function copyText(text, btn) {
+    function done() {
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.textContent = "Copy"; }, 1500);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {
+        fallbackCopy(text);
+        done();
+      });
+    } else {
+      fallbackCopy(text);
+      done();
+    }
   }
 
   function addMessage(role, content, tag) {
