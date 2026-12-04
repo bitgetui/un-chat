@@ -1,0 +1,234 @@
+// UN Chat — frontend. No login. API key stays on the server; the browser
+// only talks to this app's own /api/chat endpoint.
+(function () {
+  "use strict";
+
+  var MODES = {
+    lawyer: { name: "Cyber Lawyer", subtitle: "Ask your cyber lawyer" },
+    officer: { name: "IT Officer", subtitle: "Ask the cyber crime officer" },
+    care: { name: "Wedom Care", subtitle: "Wedom Capital customer care" },
+    normal: { name: "Normal", subtitle: "Ask anything" },
+  };
+  var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
+
+  var chatBox = document.getElementById("chatBox");
+  var inputBox = document.getElementById("inputBox");
+  var sendBtn = document.getElementById("sendBtn");
+  var improveBtn = document.getElementById("improveBtn");
+  var langSelect = document.getElementById("langSelect");
+  var subtitle = document.getElementById("modeSubtitle");
+  var clearBtn = document.getElementById("clearBtn");
+  var translateRow = document.getElementById("translateRow");
+
+  var currentMode = "lawyer";
+  var language = "en";
+  var busy = false;
+  var histories = loadHistories();
+
+  function loadHistories() {
+    var out = {};
+    Object.keys(MODES).forEach(function (mode) {
+      try {
+        out[mode] = JSON.parse(localStorage.getItem("unchat-history-" + mode) || "[]");
+        if (!Array.isArray(out[mode])) out[mode] = [];
+      } catch (e) {
+        out[mode] = [];
+      }
+    });
+    return out;
+  }
+
+  function saveHistory(mode) {
+    try {
+      localStorage.setItem("unchat-history-" + mode, JSON.stringify(histories[mode].slice(-40)));
+    } catch (e) { /* storage full or unavailable — chat still works in memory */ }
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function render() {
+    var msgs = histories[currentMode];
+    chatBox.innerHTML = "";
+    if (!msgs.length) {
+      var hint = document.createElement("div");
+      hint.className = "empty-hint";
+      hint.textContent =
+        "You are chatting with the " + MODES[currentMode].name +
+        ". Type a message below to start.";
+      chatBox.appendChild(hint);
+      return;
+    }
+    msgs.forEach(function (m) {
+      var div = document.createElement("div");
+      div.className = "msg " + (m.role === "user" ? "user" : "ai");
+      var html = "";
+      if (m.tag) html += '<span class="tag">' + escapeHtml(m.tag) + "</span>";
+      html += escapeHtml(m.content);
+      div.innerHTML = html;
+      chatBox.appendChild(div);
+    });
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  function addMessage(role, content, tag) {
+    histories[currentMode].push({ role: role, content: content, tag: tag || null });
+    saveHistory(currentMode);
+    render();
+  }
+
+  function setBusy(on) {
+    busy = on;
+    sendBtn.disabled = on;
+    improveBtn.disabled = on;
+    translateRow.querySelectorAll("button").forEach(function (b) { b.disabled = on; });
+  }
+
+  function showTyping() {
+    var div = document.createElement("div");
+    div.className = "msg ai typing";
+    div.id = "typingBubble";
+    div.textContent = "Thinking...";
+    chatBox.appendChild(div);
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  function hideTyping() {
+    var t = document.getElementById("typingBubble");
+    if (t) t.remove();
+  }
+
+  async function postChat(payload) {
+    var res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+    return data.reply;
+  }
+
+  function switchMode(mode) {
+    if (!MODES[mode]) return;
+    currentMode = mode;
+    document.querySelectorAll(".mode-btn").forEach(function (b) {
+      b.classList.toggle("active", b.dataset.mode === mode);
+    });
+    subtitle.textContent = MODES[mode].subtitle;
+    render();
+  }
+
+  async function sendMessage() {
+    var text = inputBox.value.trim();
+    if (!text || busy) return;
+    inputBox.value = "";
+    autoResize();
+    addMessage("user", text);
+    setBusy(true);
+    showTyping();
+    try {
+      var reply = await postChat({
+        mode: currentMode,
+        language: language,
+        action: "chat",
+        messages: histories[currentMode].map(function (m) {
+          return { role: m.role, content: m.content };
+        }),
+      });
+      hideTyping();
+      addMessage("assistant", reply);
+    } catch (err) {
+      hideTyping();
+      addMessage("assistant", "Sorry, something went wrong: " + err.message + " Please try again.");
+    }
+    setBusy(false);
+    inputBox.focus();
+  }
+
+  async function improveDraft() {
+    var text = inputBox.value.trim();
+    if (!text || busy) {
+      inputBox.focus();
+      return;
+    }
+    setBusy(true);
+    improveBtn.textContent = "Improving...";
+    try {
+      var improved = await postChat({
+        mode: currentMode,
+        language: language,
+        action: "improve",
+        text: text,
+      });
+      inputBox.value = improved;
+      autoResize();
+      inputBox.focus();
+    } catch (err) {
+      alert("Improve failed: " + err.message);
+    }
+    improveBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2L12 3z"/><path d="M19 15l.9 2.6 2.6.9-2.6.9L19 21.5l-.9-2.6-2.6-.9 2.6-.9L19 15z"/></svg><span>Improve</span>';
+    setBusy(false);
+  }
+
+  async function translateLast(targetLang) {
+    if (busy) return;
+    var msgs = histories[currentMode];
+    var last = null;
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "assistant") { last = msgs[i]; break; }
+    }
+    if (!last) return;
+    setBusy(true);
+    showTyping();
+    try {
+      var translated = await postChat({
+        mode: currentMode,
+        language: language,
+        action: "translate",
+        text: last.content,
+        targetLanguage: targetLang,
+      });
+      hideTyping();
+      addMessage("assistant", translated, "Translated to " + LANG_NAMES[targetLang]);
+    } catch (err) {
+      hideTyping();
+      addMessage("assistant", "Translation failed: " + err.message);
+    }
+    setBusy(false);
+  }
+
+  function autoResize() {
+    inputBox.style.height = "auto";
+    inputBox.style.height = Math.min(inputBox.scrollHeight, 140) + "px";
+  }
+
+  // Events
+  document.querySelectorAll(".mode-btn").forEach(function (b) {
+    b.addEventListener("click", function () { switchMode(b.dataset.mode); });
+  });
+  sendBtn.addEventListener("click", sendMessage);
+  improveBtn.addEventListener("click", improveDraft);
+  langSelect.addEventListener("change", function () { language = langSelect.value; });
+  clearBtn.addEventListener("click", function () {
+    if (confirm("Clear this chat?")) {
+      histories[currentMode] = [];
+      saveHistory(currentMode);
+      render();
+    }
+  });
+  translateRow.querySelectorAll("button[data-lang]").forEach(function (b) {
+    b.addEventListener("click", function () { translateLast(b.dataset.lang); });
+  });
+  inputBox.addEventListener("input", autoResize);
+  inputBox.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+
+  render();
+})();
