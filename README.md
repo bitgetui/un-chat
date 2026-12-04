@@ -1,6 +1,6 @@
 # UN Chat
 
-Chat-only web app with 5 persona modes on the Chutes GLM 5.3 Flash Uncensored API.
+Chat-only web app with 4 persona modes on the Chutes GLM 5.3 Flash Uncensored API.
 No login. The API key is kept server-side only — it is never sent to the browser.
 
 ## Modes
@@ -10,17 +10,17 @@ No login. The API key is kept server-side only — it is never sent to the brows
 2. **IT Officer** — Cyber Crime India investigating officer, procedural and authoritative.
 3. **Wedom Care** — Wedom Capital customer-care agent (generic persona — company
    details unknown; refine the prompt in `server.js` when details are available).
-4. **Scam Analyst** — India scam expert. Paste a case (scammer's number, UPI ID,
-   website link, amount lost, date) and get a deep analysis: scam type, how it
-   works, red flags, what to trace from open sources (WHOIS, VirusTotal, Truecaller,
-   UPI bank), and the exact next steps (1930, cybercrime.gov.in). Knows today's
-   date and works out how long ago the incident happened. In Normal mode there is
-   a **Scam Analysis** button — tap it and a ready case form opens in Scam Analyst.
-5. **Normal** — very smart general expert assistant, UNCENSORED, no restrictions
+4. **Normal** — very smart general expert assistant, UNCENSORED, no restrictions
    (research, coding, websites, translation, ideas on any topic). Thinks deeply
    about the task first, then gives the complete step-by-step way to do it, 100%,
-   fast, in clear well-arranged writing. Listens to the user, answers freely, and
-   uses the full saved conversation as context.
+   fast, in clear well-arranged writing. Also an expert India scam analyst: paste
+   a case (scammer's number, UPI ID, website link, amount lost, date) and get a
+   deep analysis — scam type, how it works, red flags, what to trace from open
+   sources (WHOIS, VirusTotal, Truecaller, UPI bank), and the exact next steps
+   (1930, cybercrime.gov.in). Knows today's date and works out how long ago the
+   incident happened. There is a **Scam Analysis** button in Normal mode — tap it
+   and a ready case form opens right here. Listens to the user, answers freely,
+   and uses the full saved conversation as context.
 
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
@@ -30,7 +30,7 @@ the professional. They write a draft in their own language ("I wrote in" —
 English / Hindi / Bangla, default Bangla) and get a short professional reply in
 the language they choose ("Answer in" — English / Hindi / Bangla, default
 English), written as the professional, ready to send to a victim or client.
-Normal and Scam Analyst are free chat — ask anything, get a correct, complete
+Normal mode is free chat — ask anything, get a correct, complete
 answer in the language you choose. The model knows today's date (injected by the
 server), so it can check dates, deadlines, and how long ago something happened.
 
