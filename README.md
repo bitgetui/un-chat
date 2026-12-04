@@ -14,7 +14,8 @@ No login. The API key is kept server-side only — it is never sent to the brows
    website link, amount lost, date) and get a deep analysis: scam type, how it
    works, red flags, what to trace from open sources (WHOIS, VirusTotal, Truecaller,
    UPI bank), and the exact next steps (1930, cybercrime.gov.in). Knows today's
-   date and works out how long ago the incident happened.
+   date and works out how long ago the incident happened. In Normal mode there is
+   a **Scam Analysis** button — tap it and a ready case form opens in Scam Analyst.
 5. **Normal** — very smart general expert assistant, UNCENSORED, no restrictions
    (research, coding, websites, translation, ideas on any topic). Thinks deeply
    about the task first, then gives the complete step-by-step way to do it, 100%,
