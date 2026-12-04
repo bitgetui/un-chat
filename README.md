@@ -16,11 +16,12 @@ No login. The API key is kept server-side only — it is never sent to the brows
    fast, in clear well-arranged writing. Also an expert India scam analyst: paste
    a case (scammer's number, UPI ID, website link, amount lost, date) and get a
    deep analysis — scam type, how it works, red flags, what to trace from open
-   sources (WHOIS, VirusTotal, Truecaller, UPI bank), and the exact next steps
-   (1930, cybercrime.gov.in). Knows today's date and works out how long ago the
-   incident happened. There is a **Scam Analysis** button in Normal mode — tap it
-   and a ready case form opens right here. Listens to the user, answers freely,
-   and uses the full saved conversation as context.
+   sources (WHOIS, VirusTotal, Truecaller, UPI bank), and ideas related to the
+   case. Knows today's date and works out how long ago the incident happened.
+   Answers only what is asked — no extra steps, no helpline numbers. There is a
+   **Scam Analysis** button in Normal mode — tap it and a ready case form opens
+   right here. Listens to the user, answers freely, and uses the full saved
+   conversation as context.
 
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
