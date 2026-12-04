@@ -28,6 +28,8 @@
   var inputLangWrap = document.getElementById("inputLangWrap");
   var subtitle = document.getElementById("modeSubtitle");
   var clearBtn = document.getElementById("clearBtn");
+  var quickActions = document.getElementById("quickActions");
+  var scamChip = document.getElementById("scamChip");
   var translateRow = document.getElementById("translateRow");
 
   var currentMode = "lawyer";
@@ -175,6 +177,7 @@
     subtitle.textContent = MODES[mode].subtitle;
     inputBox.placeholder = MODES[mode].placeholder;
     inputLangWrap.style.display = PRO_MODES.indexOf(mode) !== -1 ? "" : "none";
+    if (quickActions) quickActions.style.display = mode === "normal" ? "" : "none";
     render();
   }
 
@@ -268,6 +271,16 @@
   document.querySelectorAll(".mode-btn").forEach(function (b) {
     b.addEventListener("click", function () { switchMode(b.dataset.mode); });
   });
+  // Normal mode shortcut: tap "Scam Analysis" and a ready case form opens
+  // in the Scam Analyst mode — fill in the blanks and send.
+  if (scamChip) {
+    scamChip.addEventListener("click", function () {
+      switchMode("scam");
+      inputBox.value = "Scam case:\nNumber: \nUPI ID: \nWebsite/link: \nAmount lost: \nDate: \nWhat happened: ";
+      autoResize();
+      inputBox.focus();
+    });
+  }
   sendBtn.addEventListener("click", sendMessage);
   improveBtn.addEventListener("click", improveDraft);
   langSelect.addEventListener("change", function () { language = langSelect.value; });
