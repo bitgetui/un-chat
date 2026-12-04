@@ -25,8 +25,9 @@ answer in the language you choose.
 
 Features: an **Improve** button that rewrites your draft so a scam victim/client
 understands it easily and agrees, and a **Translate** action that translates the
-last answer to English, Hindi, or Bangla. If anyone asks who built it, every mode
-answers "UN built it".
+last answer to English, Hindi, or Bangla. The whole site runs on the uncensored
+model only — it never refuses to answer any question. If anyone asks who
+built it, every mode answers "UN built it".
 
 ## Run locally
 
