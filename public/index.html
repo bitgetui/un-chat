@@ -61,6 +61,14 @@
 
   <footer class="glass composer">
     <div class="composer-top">
+      <label class="lang-picker" id="inputLangWrap" for="inputLangSelect">
+        <span>I wrote in</span>
+        <select id="inputLangSelect">
+          <option value="bn" selected>Bangla</option>
+          <option value="en">English</option>
+          <option value="hi">Hindi</option>
+        </select>
+      </label>
       <label class="lang-picker" for="langSelect">
         <span>Answer in</span>
         <select id="langSelect">
@@ -75,7 +83,7 @@
       </button>
     </div>
     <div class="composer-bottom">
-      <textarea id="inputBox" rows="1" placeholder="Type your message..." aria-label="Type your message"></textarea>
+      <textarea id="inputBox" rows="1" placeholder="Write your message in your language..." aria-label="Type your message"></textarea>
       <button id="sendBtn" class="send-btn" title="Send" aria-label="Send">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
       </button>

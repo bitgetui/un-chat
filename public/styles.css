@@ -171,7 +171,7 @@ body {
 /* Composer */
 .composer { padding: 10px 12px; }
 .composer-top {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 0 2px 8px;
 }
 .lang-picker {

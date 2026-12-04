@@ -1,14 +1,20 @@
 // UN Chat — frontend. No login. API key stays on the server; the browser
 // only talks to this app's own /api/chat endpoint.
+//
+// Professional modes (Lawyer / IT Officer / Wedom Care): the user IS the
+// professional. They write a draft in their own language ("I wrote in") and
+// get a SHORT professional reply in the language they choose ("Answer in").
+// Normal mode is free chat on any topic.
 (function () {
   "use strict";
 
   var MODES = {
-    lawyer: { name: "Cyber Lawyer", subtitle: "Ask your cyber lawyer" },
-    officer: { name: "IT Officer", subtitle: "Ask the cyber crime officer" },
-    care: { name: "Wedom Care", subtitle: "Wedom Capital customer care" },
-    normal: { name: "Normal", subtitle: "Ask anything" },
+    lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose." },
+    officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose." },
+    care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose." },
+    normal: { name: "Normal", subtitle: "Ask anything", placeholder: "Ask anything...", hint: "You are chatting with the Normal expert. Type a message below to start." },
   };
+  var PRO_MODES = ["lawyer", "officer", "care"];
   var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
 
   var chatBox = document.getElementById("chatBox");
@@ -16,12 +22,15 @@
   var sendBtn = document.getElementById("sendBtn");
   var improveBtn = document.getElementById("improveBtn");
   var langSelect = document.getElementById("langSelect");
+  var inputLangSelect = document.getElementById("inputLangSelect");
+  var inputLangWrap = document.getElementById("inputLangWrap");
   var subtitle = document.getElementById("modeSubtitle");
   var clearBtn = document.getElementById("clearBtn");
   var translateRow = document.getElementById("translateRow");
 
   var currentMode = "lawyer";
   var language = "en";
+  var inputLanguage = "bn";
   var busy = false;
   var histories = loadHistories();
 
@@ -54,9 +63,7 @@
     if (!msgs.length) {
       var hint = document.createElement("div");
       hint.className = "empty-hint";
-      hint.textContent =
-        "You are chatting with the " + MODES[currentMode].name +
-        ". Type a message below to start.";
+      hint.textContent = MODES[currentMode].hint;
       chatBox.appendChild(hint);
       return;
     }
@@ -117,6 +124,8 @@
       b.classList.toggle("active", b.dataset.mode === mode);
     });
     subtitle.textContent = MODES[mode].subtitle;
+    inputBox.placeholder = MODES[mode].placeholder;
+    inputLangWrap.style.display = PRO_MODES.indexOf(mode) !== -1 ? "" : "none";
     render();
   }
 
@@ -132,6 +141,7 @@
       var reply = await postChat({
         mode: currentMode,
         language: language,
+        inputLanguage: inputLanguage,
         action: "chat",
         messages: histories[currentMode].map(function (m) {
           return { role: m.role, content: m.content };
@@ -169,7 +179,7 @@
       alert("Improve failed: " + err.message);
     }
     improveBtn.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2L12 3z"/><path d="M19 15l.9 2.6 2.6.9-2.6.9L19 21.5l-.9-2.6-2.6-.9 2.6-.9L19 15z"/></svg><span>Improve</span>';
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2L12 3z"/><path d="M19 15l.9 2.6L22.5 18l-2.6.9L19 21.5l-.9-2.6-2.6-.9 2.6-.9L19 15z"/></svg><span>Improve</span>';
     setBusy(false);
   }
 
@@ -212,6 +222,7 @@
   sendBtn.addEventListener("click", sendMessage);
   improveBtn.addEventListener("click", improveDraft);
   langSelect.addEventListener("change", function () { language = langSelect.value; });
+  inputLangSelect.addEventListener("change", function () { inputLanguage = inputLangSelect.value; });
   clearBtn.addEventListener("click", function () {
     if (confirm("Clear this chat?")) {
       histories[currentMode] = [];
@@ -230,5 +241,5 @@
     }
   });
 
-  render();
+  switchMode(currentMode);
 })();
