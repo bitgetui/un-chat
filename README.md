@@ -10,7 +10,7 @@ No login. The API key is kept server-side only — it is never sent to the brows
 2. **IT Officer** — Cyber Crime India investigating officer, procedural and authoritative.
 3. **Wedom Care** — Wedom Capital customer-care agent (generic persona — company
    details unknown; refine the prompt in `server.js` when details are available).
-4. **Normal** — general expert assistant (research, coding, websites, translation).
+4. **Normal** — general expert assistant, UNCENSORED, no restrictions (research, coding, websites, translation, ideas on any topic). Listens to the user, answers freely, and uses the full saved conversation as context.
 
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
