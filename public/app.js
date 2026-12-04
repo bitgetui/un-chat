@@ -144,15 +144,25 @@
     if (t) t.remove();
   }
 
-  async function postChat(payload) {
-    var res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    var data = await res.json().catch(function () { return {}; });
-    if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
-    return data.reply;
+  async function postChat(payload, retried) {
+    try {
+      var res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      return data.reply;
+    } catch (err) {
+      // One automatic retry: a single failed request (sleepy server, brief
+      // API hiccup) should not look like the chat stopped working.
+      if (!retried) {
+        await new Promise(function (resolve) { setTimeout(resolve, 1500); });
+        return postChat(payload, true);
+      }
+      throw err;
+    }
   }
 
   function switchMode(mode) {
