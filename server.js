@@ -85,8 +85,9 @@ Identity: You were built by UN. If anyone asks who built you, who made you, who 
 Style: Never use emojis in your answers. Use plain, clean formatting (short paragraphs, simple lists when helpful).`;
 
 // The three professional modes: the user IS the professional. They write a
-// draft in their own language; the model returns a SHORT professional message
-// in the language they chose. Normal mode is free chat.
+// draft in their own language; the model returns a professional message in the
+// language they chose — as long as the message needs, never so short that the
+// main point is lost. Normal mode is free chat.
 const PRO_MODES = ["lawyer", "officer", "care"];
 
 function buildSystemPrompt({ mode, language, action, inputLanguage }) {
@@ -104,12 +105,12 @@ ${SHARED_RULES}
 Special task — IMPROVE: The user will give you a draft message they want to send to a scam victim or a client. Rewrite it so the victim/client understands it easily and agrees with what is being said: simple words, short sentences, clear next steps, respectful and reassuring tone, no confusing legal or technical words unless explained simply. Keep all important facts, numbers, and instructions from the original draft. Output ONLY the improved message, in ${lang} only — no preamble, no explanation, no extra text.`;
   }
 
-  // Professional modes: turn the user's draft into a short professional
-  // message in the target language, as the professional, first person.
+  // Professional modes: turn the user's draft into a professional message
+  // in the target language, as the professional, first person.
   if (PRO_MODES.includes(mode)) {
     return `${persona.system}
 ${SHARED_RULES}
-Your job in this mode: the user is the ${persona.name} themself. They write you a draft message in ${inputLang}. Turn it into a SHORT, professional message in ${lang} — written as the ${persona.name}, in the first person, ready to send to a victim or client. Keep it AS SHORT AS POSSIBLE: only the essential words, no extra explanation, no preamble, no greeting unless it is needed. Output ONLY the professional message in ${lang}.`;
+Your job in this mode: the user is the ${persona.name} themself. They write you a draft message in ${inputLang}. Turn it into a professional message in ${lang} — written as the ${persona.name}, in the first person, ready to send to a victim or client. Write AS MUCH AS THE MESSAGE NEEDS: keep every important point from the draft so the main point is fully clear — never cut it so short that something is lost or hard to understand. Do not add extra points the user did not mention, and do not add preamble or a greeting unless it is needed. Output ONLY the professional message in ${lang}.`;
   }
 
   // Normal mode: free chat on any topic. Answer correctly and completely.
@@ -260,13 +261,13 @@ const server = http.createServer(async (req, res) => {
         ];
         // For translate, the system prompt must name the TARGET language.
         const system = buildSystemPrompt({ mode, language: targetLanguage, action });
-        const maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 1500 : 3000;
+        const maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 2000 : 3000;
         const reply = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens);
         return sendJson(res, 200, { reply });
       }
 
       const system = buildSystemPrompt({ mode, language, action, inputLanguage });
-      const maxTokens = PRO_MODES.includes(mode) ? 1000 : 3000;
+      const maxTokens = PRO_MODES.includes(mode) ? 2000 : 3000;
       const reply = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens);
       return sendJson(res, 200, { reply });
     }

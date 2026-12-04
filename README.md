@@ -17,7 +17,7 @@ history (stored in the browser's localStorage, per mode).
 
 How the professional modes work (Lawyer / IT Officer / Wedom Care): the user IS
 the professional. They write a draft in their own language ("I wrote in" —
-English / Hindi / Bangla, default Bangla) and get a SHORT professional reply in
+English / Hindi / Bangla, default Bangla) and get a clear, complete professional reply in
 the language they choose ("Answer in" — English / Hindi / Bangla, default
 English), written as the professional, ready to send to a victim or client.
 Normal mode is free chat on any topic — ask anything, get a correct, complete
