@@ -3,16 +3,16 @@
 //
 // Professional modes (Lawyer / IT Officer / Wedom Care): the user IS the
 // professional. They write a draft in their own language ("I wrote in") and
-// get a professional reply in the language they choose ("Answer in") —
-// complete and clear, as long as the message needs, never so short that the
-// main point is lost. Normal mode is free chat on any topic.
+// get a SHORT professional reply in the language they choose ("Answer in") —
+// only as much as needed, nothing added, main point never lost.
+// Normal mode is free chat on any topic.
 (function () {
   "use strict";
 
   var MODES = {
-    lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a professional reply in the language you choose — complete and clear, as long as the message needs." },
-    officer: { name: "IT Officer", subtitle: "Write your draft — get a professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a professional reply in the language you choose — complete and clear, as long as the message needs." },
-    care: { name: "Wedom Care", subtitle: "Write your draft — get a professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a professional reply in the language you choose — complete and clear, as long as the message needs." },
+    lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
+    officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
+    care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     normal: { name: "Normal", subtitle: "Ask anything", placeholder: "Ask anything...", hint: "You are chatting with the Normal expert. Type a message below to start." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
