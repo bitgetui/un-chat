@@ -13,7 +13,6 @@
     lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
-    scam: { name: "Scam Analyst", subtitle: "Paste a scam case — deep analysis, what to trace, what to do", placeholder: "Paste the scam details: number, UPI ID, link, amount, date...", hint: "You are chatting with the India Scam Analyst. Give the scammer's number, UPI ID, website link, amount lost and the date — you will get a deep analysis, what to trace, and the exact next steps." },
     normal: { name: "Normal", subtitle: "Ask anything", placeholder: "Ask anything...", hint: "You are chatting with the Normal expert. Type a message below to start." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
@@ -272,10 +271,9 @@
     b.addEventListener("click", function () { switchMode(b.dataset.mode); });
   });
   // Normal mode shortcut: tap "Scam Analysis" and a ready case form opens
-  // in the Scam Analyst mode — fill in the blanks and send.
+  // right here in Normal mode — fill in the blanks and send.
   if (scamChip) {
     scamChip.addEventListener("click", function () {
-      switchMode("scam");
       inputBox.value = "Scam case:\nNumber: \nUPI ID: \nWebsite/link: \nAmount lost: \nDate: \nWhat happened: ";
       autoResize();
       inputBox.focus();
