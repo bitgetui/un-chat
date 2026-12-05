@@ -30,15 +30,15 @@
   var PRO_MODES = ["lawyer", "officer", "care"];
   var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
 
-  // Photo models, named UN1–UN4 on the site. "auto" picks the best model
-  // for each prompt by itself. "reference" is the edit model — it keeps
-  // the face from the uploaded reference photo.
+  // Photo models, named Unreal Fast / Art / Anime / Photo on the site.
+  // "auto" picks the best model for each prompt by itself. "reference" is
+  // the edit model — it keeps the face from the uploaded reference photo.
   var IMAGE_MODELS = {
     auto: "Auto",
-    flux: "UN1 – Fast",
-    dreamshaper: "UN2 – Art",
-    ilustmix: "UN3 – Anime",
-    juggernaut: "UN4 – Real",
+    flux: "Unreal Fast",
+    dreamshaper: "Unreal Art",
+    ilustmix: "Unreal Anime",
+    juggernaut: "Unreal Photo",
     reference: "Reference photo",
   };
   var IMAGE_MODEL_KEY = "unchat-image-model";
@@ -67,7 +67,7 @@
   }
 
   // First understand what KIND of photo it is, then pick the model for it.
-  // No type hint in the prompt → UN1 (fast, general).
+  // No type hint in the prompt → Unreal Fast (fast, general).
   function pickModelForPrompt(text) {
     var t = text.toLowerCase();
     if (/(anime|cartoon|manga|illustration|illustrated|chibi|ghibli|comic)/.test(t)) return "ilustmix";
@@ -142,6 +142,10 @@
       else localStorage.removeItem(REF_PHOTO_KEY);
     } catch (e) { /* storage full — the photo still works this session */ }
     updateRefPhotoUI();
+    // Say it out loud: uploading gave no feedback before, so it looked
+    // like nothing happened. Now he always knows it worked — or not.
+    if (dataUrl) showToast("Reference photo set — every photo will keep this face");
+    else showToast("Reference photo removed");
   }
   function downscalePhoto(dataUrl, done) {
     var img = new Image();
@@ -157,7 +161,13 @@
       c.getContext("2d").drawImage(img, 0, 0, w, h);
       done(c.toDataURL("image/jpeg", 0.85));
     };
-    img.onerror = function () { done(dataUrl); };
+    img.onerror = function () {
+      // The browser could not read this file (wrong format, e.g. HEIC, or
+      // a broken file) — say so plainly instead of saving a photo the
+      // edit model can never use and failing later with a confusing error.
+      showToast("That photo could not be read — please pick a JPG or PNG photo");
+      done(null);
+    };
     img.src = dataUrl;
   }
   function updateRefPhotoUI() {
@@ -215,8 +225,10 @@
         var reader = new FileReader();
         reader.onload = function () {
           downscalePhoto(reader.result, function (small) {
-            saveRefPhoto(small);
-            showToast("Reference photo pasted");
+            if (small) {
+              saveRefPhoto(small);
+              showToast("Reference photo pasted");
+            }
           });
         };
         reader.readAsDataURL(file);
@@ -462,7 +474,7 @@
         div.appendChild(img);
         var cap = document.createElement("span");
         cap.className = "img-model";
-        cap.textContent = "Made with " + (IMAGE_MODELS[m.model] || "UN1 – Fast");
+        cap.textContent = "Made with " + (IMAGE_MODELS[m.model] || "Unreal Fast");
         div.appendChild(cap);
         var dl = document.createElement("a");
         dl.className = "img-download";
@@ -672,8 +684,8 @@
     }
     if (busy) return;
     // A photo being edited wins over the reference face — the edit model
-    // changes that photo and keeps its face. The UN1–UN4 choice does not
-    // apply while a source photo is set.
+    // changes that photo and keeps its face. The Unreal model choice does
+    // not apply while a source photo is set.
     var editImage = editPhoto || refPhoto;
     var isEdit = !!editPhoto;
     var useRef = !!editImage;
@@ -681,9 +693,9 @@
     // Auto resolves to the best model for this prompt before generating.
     // The dropdown is NOT overwritten with the resolved model — it keeps
     // showing the user's own choice ("Auto"). The photo's caption below
-    // it says which model actually ran ("Made with UN4 – Real").
+    // it says which model actually ran ("Made with Unreal Photo").
     // (Overwriting the dropdown was the old bug: after one Auto photo the
-    // dropdown showed UN4 – Real, and every photo after that ran Real
+    // dropdown showed Unreal Photo, and every photo after that ran Unreal Photo
     // instead of Auto, until the page was reloaded.)
     if (!useRef && model === "auto") model = pickModelForPrompt(prompt);
     // Keep the saved preference: Auto stays Auto; a manual pick stays picked.
@@ -855,7 +867,7 @@
       if (!file) return;
       var reader = new FileReader();
       reader.onload = function () {
-        downscalePhoto(reader.result, function (small) { saveRefPhoto(small); });
+        downscalePhoto(reader.result, function (small) { if (small) saveRefPhoto(small); });
       };
       reader.readAsDataURL(file);
       refPhotoInput.value = "";
