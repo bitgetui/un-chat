@@ -113,6 +113,16 @@ No login. The API key is kept server-side only — it is never sent to the brows
    picked right now (change the voice picker first to hear the same text
    in a new voice). The whole site renders at 90% (`html { zoom: 0.9 }`),
    so more of the chat fits on screen.
+   **v4.3 (2026-12-05 ~18:18, his order): My voice — record your own
+   voice and it speaks everything.** In the Voice tab, tap **Record my
+   voice** (speak clearly ~6 seconds; stops by itself after 8s) or
+   **Upload voice** to use a short clip instead. The sample is saved in
+   the browser only, and **My voice** appears in the voice picker — pick
+   it and Send speaks any text in your voice, exactly like the built-in
+   voices (Download voice and Refresh voice work the same). It clones
+   with Qwen3-TTS on the same AudioDojo chute, same key, same price —
+   verified live before building (clone of a test clip returned a real
+   WAV in ~7s). No recording → picking My voice says so plainly.
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.
