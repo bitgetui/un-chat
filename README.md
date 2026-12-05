@@ -35,9 +35,16 @@ No login. The API key is kept server-side only — it is never sent to the brows
    (ami, koro, ganart, chobi...) are detected by themselves, so drafts work in
    whatever language he writes — no dropdown to fix. In Chat mode, if he asks
    for a photo, the model tells him in one line to tap the Photo button instead
-   of writing a prompt for him. FLUX renders text in images well, so posters,
-   notices, and letters with text work too. Listens to the user, answers freely,
-   and uses the full saved conversation as context.
+   of writing a prompt for him. **Reference photo (v3.3):** a "Reference photo"
+   button (Normal mode) uploads one photo — his face — which stays saved in the
+   browser; every photo after that is made with the Qwen-Image-Edit-2511 edit
+   chute (same Chutes key, `image_b64s` input, 4-step edit, ~8s), which keeps
+   the exact same face and identity in the new scene — the photo caption says
+   "Made with Reference photo" and the UN1–UN4 model dropdown is disabled while
+   a reference is set. Tap the thumbnail's × to remove it. Without a reference,
+   photos use the text-to-image models as before. FLUX renders text in images
+   well, so posters, notices, and letters with text work too. Listens to the
+   user, answers freely, and uses the full saved conversation as context.
 
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
