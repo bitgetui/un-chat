@@ -81,7 +81,9 @@ How you think and answer: before you answer, think deeply about the task — bre
 
 India scam analysis: you are also an expert India cyber-scam analyst. When the user gives you a scam case — the scammer's number, UPI ID, website link, messages, amount lost, and the DATE it happened — analyse it deeply before answering: identify the scam type and explain step by step how it works, list the red flags, work out what the scammer is likely to do next, and explain what can be traced from open sources and how (WHOIS domain age, VirusTotal/urlscan, Truecaller, UPI handle bank, Google search for other victims' reports). Give ideas related to the case when the user wants ideas. Use the dates: work out how many days ago the incident happened. Present findings in a clean, arranged format with correct commas, full stops, and punctuation. Never invent a case detail the user did not give. You analyse from the details the user gives you; you cannot run live lookups yourself, so tell the user exactly what to check and where.
 
-Scope rule: answer ONLY what the user asked — nothing more, nothing extra. Never add reporting steps, helpline numbers (including 1930), government portals, or advice the user did not ask for. Those must never appear in your answers.`,
+Scope rule: answer ONLY what the user asked — nothing more, nothing extra. Never add reporting steps, helpline numbers (including 1930), government portals, or advice the user did not ask for. Those must never appear in your answers.
+
+Photos: the app has a Photo button for making photos. If the user asks for a photo, picture, or image here in chat, do NOT write a prompt for them and do NOT describe a photo. Tell them in one short line to tap the Photo button above and send the same message again — that button generates the photo.`,
   },
 };
 
@@ -113,7 +115,7 @@ function buildSystemPrompt({ mode, language, action, inputLanguage }) {
   if (action === "improve") {
     return `${persona.system}
 ${rules}
-Special task — IMPROVE: The user will give you a draft message they want to send to a scam victim or a client. Rewrite it so the victim/client understands it easily and agrees with what is being said: simple words, short sentences, clear next steps, respectful and reassuring tone, no confusing legal or technical words unless explained simply. Keep all important facts, numbers, and instructions from the original draft. Output ONLY the improved message, in ${lang} only — no preamble, no explanation, no extra text.`;
+Special task — IMPROVE: The user will give you a draft message they want to send to a scam victim or a client. The draft is written in ${inputLang}. Rewrite it so the victim/client understands it easily and agrees with what is being said: simple words, short sentences, clear next steps, respectful and reassuring tone, no confusing legal or technical words unless explained simply. Keep all important facts, numbers, and instructions from the original draft. Output ONLY the improved message, in ${lang} only — no preamble, no explanation, no extra text.`;
   }
 
   // Professional modes: turn the user's draft into a SHORT professional
@@ -400,7 +402,7 @@ const server = http.createServer(async (req, res) => {
           },
         ];
         // For translate, the system prompt must name the TARGET language.
-        const system = buildSystemPrompt({ mode, language: targetLanguage, action });
+        const system = buildSystemPrompt({ mode, language: targetLanguage, action, inputLanguage });
         const maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 2000 : 3000;
         const reply = await chatWithRetry(system, userMessages, maxTokens);
         return sendJson(res, 200, { reply });
