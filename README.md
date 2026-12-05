@@ -21,13 +21,15 @@ No login. The API key is kept server-side only — it is never sent to the brows
    Answers only what is asked — no extra steps, no helpline numbers. There is a
    **Scam Analysis** button in Normal mode — tap it and a ready case form opens
    right here. **Photo generation** is in Normal mode too: type a prompt, pick a
-   model (UN1 Fast, UN2 Art, UN3 Anime, UN4 Real — open uncensored models
-   on Chutes, same API key), tap **Generate photo**. The model you pick stays
-   picked, even after reload. **Smart send:** just type what you want and hit
-   Send — a photo request ("ganarat a sexcy photo", "make a photo of...") is
-   detected by itself, the app first works out what kind of photo it is
-   (anime → UN3, photorealistic/glamorous → UN4, painting → UN2, otherwise
-   your picked model), expands a short request into a detailed prompt, and
+   model (Auto, UN1 Fast, UN2 Art, UN3 Anime, UN4 Real — open uncensored models
+   on Chutes, same API key), tap **Generate photo**. **Auto mode** (the default)
+   picks the best model for each photo by itself — anime → UN3, photorealistic
+   or glamorous → UN4, painting → UN2, anything else → UN1 Fast — and the photo
+   caption shows which model was used. A manual pick always wins over Auto, and
+   the choice you pick stays picked, even after reload. **Smart send:** just type
+   what you want and hit Send — a photo request ("ganarat a sexcy photo",
+   "make a photo of...") is detected by itself, the app first works out what
+   kind of photo it is, expands a short request into a detailed prompt, and
    generates the photo — no mode switching, no Generate tap needed. FLUX
    renders text in images well, so posters, notices, and letters with text
    work too. Listens to the user, answers freely, and uses the full saved
