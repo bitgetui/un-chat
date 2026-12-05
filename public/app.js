@@ -99,7 +99,7 @@
     try { localStorage.setItem(CHAT_MODEL_KEY, model); } catch (e) { /* ignore */ }
   }
 
-  // Real voices for the Generate voice button (AudioDojo / Kokoro-82M).
+  // Real voices for the Voice tab (AudioDojo / Kokoro-82M).
   var VOICES = {
     af_heart: "Heart – female, US",
     af_bella: "Bella – female, US",
@@ -512,6 +512,12 @@
         vadl.download = "un-chat-voice-" + (m.voice || "voice") + ".wav";
         vadl.textContent = "Download voice";
         div.appendChild(vadl);
+        var vrb = document.createElement("button");
+        vrb.className = "img-edit";
+        vrb.type = "button";
+        vrb.textContent = "Refresh voice";
+        vrb.addEventListener("click", function () { refreshVoice(m.prompt); });
+        div.appendChild(vrb);
         chatBox.appendChild(div);
         return;
       }
@@ -739,7 +745,14 @@
     render();
   }
 
-  // Real voice: type the text, tap Generate voice — the AudioDojo TTS
+  // Refresh a voice: speak the same text again, in the voice picked right
+  // now — change the voice picker first, then hit Refresh on the message
+  // to hear the same text in the new voice.
+  function refreshVoice(text) {
+    generateVoice(text);
+  }
+
+  // Real voice: type the text, tap Send in the Voice tab — the AudioDojo TTS
   // chute (Kokoro-82M) speaks it in the picked voice. The audio is NOT
   // saved to localStorage (a WAV is ~1 MB) — only a text note is kept.
   async function generateVoice(textArg) {
@@ -769,7 +782,7 @@
       hideTyping();
       inputBox.value = text;
       autoResize();
-      addMessage("assistant", "Voice failed: " + err.message + " Your text is back in the box — tap Generate voice again.");
+      addMessage("assistant", "Voice failed: " + err.message + " Your text is back in the box — tap Send again.");
     }
     setBusy(false);
     inputBox.focus();
