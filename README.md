@@ -46,10 +46,14 @@ No login. The API key is kept server-side only — it is never sent to the brows
    generated photo has an "Edit this photo" button — tap it and type what to
    change (dress, background, smile...), and the same photo comes back changed
    with the face kept. Edits build on each other: after an edit, the new photo
-   becomes the one being edited. Tap the editing thumbnail's × to stop. FLUX
-   renders text in images well, so posters, notices, and letters with text work
-   too. Listens to the user, answers freely, and uses the full saved conversation
-   as context.
+   becomes the one being edited. Tap the editing thumbnail's × to stop. **Copy
+   & paste a reference photo (v3.5):** copy any photo — from your gallery,
+   another app, or a generated photo's "Copy photo" button — and paste it
+   straight into the chat with Ctrl+V; it becomes the reference photo, the same
+   as uploading one. On a phone the browser does not deliver image pastes, so
+   use the Reference photo button there. FLUX renders text in images well, so
+   posters, notices, and letters with text work too. Listens to the user,
+   answers freely, and uses the full saved conversation as context.
 
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
