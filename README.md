@@ -89,6 +89,16 @@ No login. The API key is kept server-side only — it is never sent to the brows
    keyboard. In Voice mode, Send always speaks the text out loud (same
    AudioDojo TTS + picked voice as the Generate voice button, which stays in
    Normal mode). The choice persists after reload, and works from any tab.
+   **v4.0 (2026-12-05 ~17:51, his order): 3 groups, nothing mixes.**
+   **Professional** holds Cyber Lawyer, IT Officer, Wedom Care (sub-tabs
+   under it) — "I wrote in" / "Answer in" / Improve / Translate live only
+   here. **Normal** holds free chat + Photo (Chat/Photo toggle, photo model
+   dropdown — Auto + UN1–UN4, all uncensored — Generate photo and Reference
+   photo live only here; Scam Analysis chip only in Chat). **Voice** holds
+   only the voice picker + Send — no chat model, no photo controls, no
+   Translate. The Chat model picker (Ishan names + %) shows only in
+   Professional and in Normal Chat. Group + persona + Chat/Photo choice all
+   stay picked after reload.
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.
