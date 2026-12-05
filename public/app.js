@@ -67,9 +67,53 @@
   function pickModelForPrompt(text) {
     var t = text.toLowerCase();
     if (/(anime|cartoon|manga|illustration|illustrated|chibi|ghibli|comic)/.test(t)) return "ilustmix";
-    if (/(photoreal|realistic|real photo|photograph|dslr|cinematic|sexy|sexcy|glamorous|glamour|fashion|bikini|lingerie)/.test(t)) return "juggernaut";
+    if (/(photoreal|realistic|real photo|photograph|dslr|cinematic|sexy|sexcy|hot|glamorous|glamour|fashion|bikini|lingerie)/.test(t)) return "juggernaut";
     if (/(painting|oil paint|watercolor|fantasy art|digital art|concept art|artwork)/.test(t)) return "dreamshaper";
     return "flux";
+  }
+
+  // Uncensored chat models — the user picks one; GLM is the default
+  // (fastest + cheapest), DeepSeek is the strongest.
+  var CHAT_MODELS = {
+    glm: "GLM 5.3 Flash – fast",
+    deepseek: "DeepSeek V4.1 – best",
+    qwen: "Qwen3.8 27B – cheapest",
+    inkling: "Inkling 2 Mini",
+    gemma: "Gemma 4 31B Heretic",
+  };
+  var CHAT_MODEL_KEY = "unchat-chat-model";
+  function loadChatModel() {
+    try {
+      var saved = localStorage.getItem(CHAT_MODEL_KEY);
+      if (saved && CHAT_MODELS[saved]) return saved;
+    } catch (e) { /* ignore */ }
+    return "glm";
+  }
+  function saveChatModel(model) {
+    try { localStorage.setItem(CHAT_MODEL_KEY, model); } catch (e) { /* ignore */ }
+  }
+
+  // Real voices for the Generate voice button (AudioDojo / Kokoro-82M).
+  var VOICES = {
+    af_heart: "Heart – female, US",
+    af_bella: "Bella – female, US",
+    am_adam: "Adam – male, US",
+    am_michael: "Michael – male, US",
+    bf_emma: "Emma – female, UK",
+    bm_george: "George – male, UK",
+    hf_alpha: "Alpha – female, Hindi",
+    hm_omega: "Omega – male, Hindi",
+  };
+  var VOICE_KEY = "unchat-voice";
+  function loadVoice() {
+    try {
+      var saved = localStorage.getItem(VOICE_KEY);
+      if (saved && VOICES[saved]) return saved;
+    } catch (e) { /* ignore */ }
+    return "af_heart";
+  }
+  function saveVoice(voice) {
+    try { localStorage.setItem(VOICE_KEY, voice); } catch (e) { /* ignore */ }
   }
 
   // Reference photo: the user uploads one photo (their face), it stays
@@ -205,6 +249,9 @@
   var quickActions = document.getElementById("quickActions");
   var scamChip = document.getElementById("scamChip");
   var imageModelSelect = document.getElementById("imageModelSelect");
+  var chatModelSelect = document.getElementById("chatModelSelect");
+  var voiceSelect = document.getElementById("voiceSelect");
+  var voiceBtn = document.getElementById("voiceBtn");
   var imageBtn = document.getElementById("imageBtn");
   var refPhotoBtn = document.getElementById("refPhotoBtn");
   var refPhotoInput = document.getElementById("refPhotoInput");
@@ -267,6 +314,7 @@
       // only a text note is kept, so the chat history stays small.
       var clean = histories[mode].slice(-40).map(function (m) {
         if (m.image) return { role: m.role, content: "[Photo: " + (m.prompt || "") + "]", tag: m.tag || null };
+        if (m.audio) return { role: m.role, content: "[Voice: " + (m.prompt || "") + "]", tag: m.tag || null };
         return m;
       });
       localStorage.setItem("unchat-history-" + mode, JSON.stringify(clean));
@@ -317,6 +365,24 @@
         cb.textContent = "Copy photo";
         cb.addEventListener("click", function () { copyPhoto(m.image); });
         div.appendChild(cb);
+        chatBox.appendChild(div);
+        return;
+      }
+      if (m.audio) {
+        var audio = document.createElement("audio");
+        audio.controls = true;
+        audio.src = m.audio;
+        div.appendChild(audio);
+        var vcap = document.createElement("span");
+        vcap.className = "img-model";
+        vcap.textContent = "Voice: " + (VOICES[m.voice] || m.voice || "");
+        div.appendChild(vcap);
+        var vadl = document.createElement("a");
+        vadl.className = "img-download";
+        vadl.href = m.audio;
+        vadl.download = "un-chat-voice-" + (m.voice || "voice") + ".wav";
+        vadl.textContent = "Download voice";
+        div.appendChild(vadl);
         chatBox.appendChild(div);
         return;
       }
@@ -401,6 +467,8 @@
   }
 
   async function postChat(payload, retried) {
+    // The uncensored chat model the user picked (default GLM).
+    if (!payload.model) payload.model = loadChatModel();
     try {
       var res = await fetch("/api/chat", {
         method: "POST",
@@ -491,10 +559,14 @@
     var useRef = !!editImage;
     model = useRef ? "reference" : (model || (imageModelSelect ? imageModelSelect.value : "auto"));
     // Auto resolves to the best model for this prompt before generating.
+    // The dropdown is NOT overwritten with the resolved model — it keeps
+    // showing the user's own choice ("Auto"). The photo's caption below
+    // it says which model actually ran ("Made with UN4 – Real").
+    // (Overwriting the dropdown was the old bug: after one Auto photo the
+    // dropdown showed UN4 – Real, and every photo after that ran Real
+    // instead of Auto, until the page was reloaded.)
     if (!useRef && model === "auto") model = pickModelForPrompt(prompt);
-    if (!useRef && imageModelSelect) imageModelSelect.value = model;
-    // Keep the saved preference: Auto stays Auto (the dropdown shows the
-    // resolved model only for this photo); a manual pick stays picked.
+    // Keep the saved preference: Auto stays Auto; a manual pick stays picked.
     if (!useRef && loadImageModel() !== "auto") saveImageModel(model);
     inputBox.value = "";
     autoResize();
@@ -518,6 +590,54 @@
       inputBox.value = prompt;
       autoResize();
       addMessage("assistant", "Photo failed: " + err.message + " Your prompt is back in the box — tap Generate photo again.");
+    }
+    setBusy(false);
+    inputBox.focus();
+  }
+
+  function addAudioMessage(audioUrl, text, voice) {
+    histories[currentMode].push({
+      role: "assistant",
+      content: "[Voice: " + text + "]",
+      audio: audioUrl,
+      prompt: text,
+      voice: voice,
+    });
+    saveHistory(currentMode);
+    render();
+  }
+
+  // Real voice: type the text, tap Generate voice — the AudioDojo TTS
+  // chute (Kokoro-82M) speaks it in the picked voice. The audio is NOT
+  // saved to localStorage (a WAV is ~1 MB) — only a text note is kept.
+  async function generateVoice() {
+    var text = inputBox.value.trim();
+    if (!text) {
+      inputBox.focus();
+      return;
+    }
+    if (busy) return;
+    var voice = loadVoice();
+    inputBox.value = "";
+    autoResize();
+    addMessage("user", "Voice: " + text);
+    setBusy(true);
+    showTyping("Generating voice with " + (VOICES[voice] || voice) + "...");
+    try {
+      var res = await fetch("/api/voice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text, voice: voice }),
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      hideTyping();
+      addAudioMessage(data.audio, text, data.voice || voice);
+    } catch (err) {
+      hideTyping();
+      inputBox.value = text;
+      autoResize();
+      addMessage("assistant", "Voice failed: " + err.message + " Your text is back in the box — tap Generate voice again.");
     }
     setBusy(false);
     inputBox.focus();
@@ -636,6 +756,19 @@
       saveImageModel(imageModelSelect.value);
     });
   }
+  if (chatModelSelect) {
+    chatModelSelect.value = loadChatModel();
+    chatModelSelect.addEventListener("change", function () {
+      saveChatModel(chatModelSelect.value);
+    });
+  }
+  if (voiceSelect) {
+    voiceSelect.value = loadVoice();
+    voiceSelect.addEventListener("change", function () {
+      saveVoice(voiceSelect.value);
+    });
+  }
+  if (voiceBtn) voiceBtn.addEventListener("click", function () { generateVoice(); });
   sendBtn.addEventListener("click", sendMessage);
   improveBtn.addEventListener("click", improveDraft);
   // "I wrote in" is Auto by default — the app detects the language itself.

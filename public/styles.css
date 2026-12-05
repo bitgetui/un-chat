@@ -121,6 +121,21 @@ body {
   color: #fff;
 }
 
+/* Chat model picker (uncensored models) */
+.chat-model-row {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px; color: var(--hatch-widget-muted);
+}
+.chat-model-row label { font-weight: 600; white-space: nowrap; }
+.chat-model-row .quick-select { flex: 1; }
+
+/* Voice message: audio player in the chat */
+.msg audio {
+  width: 100%;
+  margin: 6px 0 2px;
+}
+
 /* Toast (paste / copy feedback) */
 .toast {
   position: fixed; left: 50%; bottom: 96px; transform: translate(-50%, 16px);
