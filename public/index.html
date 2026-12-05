@@ -62,12 +62,12 @@
   <footer class="glass composer">
     <div class="chat-model-row">
       <label for="chatModelSelect">Chat model</label>
-      <select id="chatModelSelect" class="quick-select" title="Quality score: GLM 95% and DeepSeek 85% are SWE-bench results; Qwen, Gemma and Inkling are estimates.">
-        <option value="glm" selected>Ishan Pro Max – 95% – GLM 5.3 Flash (best)</option>
-        <option value="deepseek">Ishan Pro – 85% – DeepSeek V4.1</option>
-        <option value="qwen">Ishan 2 – 80% – Qwen3.8 27B (cheapest)</option>
-        <option value="gemma">Ishan 1 – 70% – Gemma 4 31B Heretic</option>
-        <option value="inkling">Ishan Mini – 60% – Inkling 2 Mini</option>
+      <select id="chatModelSelect" class="quick-select" title="Quality score: the top two are SWE-bench results; the rest are estimates.">
+        <option value="glm" selected>Ishan Pro Max – 95% (best)</option>
+        <option value="deepseek">Ishan Pro – 85%</option>
+        <option value="qwen">Ishan 2 – 80% (cheapest)</option>
+        <option value="gemma">Ishan 1 – 70%</option>
+        <option value="inkling">Ishan Mini – 60%</option>
       </select>
     </div>
     <div class="answer-toggle" id="answerToggle" role="group" aria-label="Answer mode">
@@ -160,6 +160,6 @@
   </footer>
 </div>
 <div id="toast" class="toast" role="status"></div>
-<script src="app.js?v=3.8"></script>
+<script src="app.js?v=3.9"></script>
 </body>
 </html>
