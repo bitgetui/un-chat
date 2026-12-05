@@ -9,13 +9,14 @@
 // every point kept, reply always finished. Normal mode is free chat on any
 // topic, plus scam analysis and photo generation.
 //
-// Two answer modes, chosen by two buttons above the keyboard:
-// Chat (Send answers with text), Photo (Send makes a photo), Voice
-// (Send speaks the text out loud). Explicit, never guessed.
-//   Chat  — Send answers the question (text, never a photo).
-//   Photo — Send generates a photo from ANY prompt, in any tab.
-// The choice is explicit — the app never guesses. It stays picked, even
-// after reload.
+// Three groups, each option only where it is needed — nothing mixes:
+//   Professional — Cyber Lawyer, IT Officer, Wedom Care (drafts; the
+//     "I wrote in" / "Answer in" / Improve controls live only here).
+//   Normal — free chat + Photo (the Chat/Photo toggle and the photo
+//     controls live only here; the Scam Analysis chip only in Chat).
+//   Voice — Send speaks the text out loud (the voice picker lives
+//     only here; no chat model, no photo controls, no Translate).
+// The group and the persona stay picked, even after reload.
 (function () {
   "use strict";
 
@@ -24,6 +25,7 @@
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     normal: { name: "Normal", subtitle: "Ask anything — or tap Photo to generate", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Chat to ask anything. Upload a Reference photo to keep the same face in every photo." },
+    voice: { name: "Voice", subtitle: "Write the text — I'll speak it out loud", placeholder: "Write the text to speak...", hint: "Write any text and tap Send — I'll speak it in the voice you pick below." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
   var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
@@ -159,9 +161,9 @@
     img.src = dataUrl;
   }
   function updateRefPhotoUI() {
-    if (refPhotoChip) refPhotoChip.style.display = refPhoto ? "" : "none";
+    if (refPhotoChip) refPhotoChip.style.display = (refPhoto && currentGroup() === "normal" && composerMode === "photo") ? "" : "none";
     if (refPhotoThumb && refPhoto) refPhotoThumb.src = refPhoto;
-    if (editPhotoChip) editPhotoChip.style.display = editPhoto ? "" : "none";
+    if (editPhotoChip) editPhotoChip.style.display = (editPhoto && currentGroup() === "normal" && composerMode === "photo") ? "" : "none";
     if (editPhotoThumb && editPhoto) editPhotoThumb.src = editPhoto;
     if (imageModelSelect) {
       var sourceSet = !!refPhoto || !!editPhoto;
@@ -233,6 +235,8 @@
     editPhoto = dataUrl;
     updateRefPhotoUI();
     if (dataUrl) {
+      // Editing a photo belongs to the Normal group + Photo — go there.
+      switchGroup("normal");
       setComposerMode("photo");
       inputBox.placeholder = "What to change in this photo? e.g. change the dress to blue";
       inputBox.focus();
@@ -254,8 +258,9 @@
   var scamChip = document.getElementById("scamChip");
   var imageModelSelect = document.getElementById("imageModelSelect");
   var chatModelSelect = document.getElementById("chatModelSelect");
+  var chatModelRow = document.getElementById("chatModelRow");
+  var answerToggle = document.getElementById("answerToggle");
   var voiceSelect = document.getElementById("voiceSelect");
-  var voiceBtn = document.getElementById("voiceBtn");
   var imageBtn = document.getElementById("imageBtn");
   var refPhotoBtn = document.getElementById("refPhotoBtn");
   var refPhotoInput = document.getElementById("refPhotoInput");
@@ -268,7 +273,9 @@
   var toast = document.getElementById("toast");
   var chatModeBtn = document.getElementById("chatModeBtn");
   var photoModeBtn = document.getElementById("photoModeBtn");
-  var voiceModeBtn = document.getElementById("voiceModeBtn");
+  var proSubTabs = document.getElementById("proSubTabs");
+  var composerTop = document.getElementById("composerTop");
+  var answerLangWrap = document.getElementById("answerLangWrap");
   var translateRow = document.getElementById("translateRow");
 
   var currentMode = "lawyer";
@@ -277,7 +284,51 @@
   var busy = false;
   var histories = loadHistories();
 
-  // Chat / Photo / Voice answer mode — explicit, never guessed. Stays picked.
+  // Groups: Professional (lawyer/officer/care), Normal (chat/photo),
+  // Voice (speak). The group is derived from the persona — the persona
+  // (currentMode) is the single source of truth, and it stays picked.
+  var MODE_KEY = "unchat-mode";
+  var LAST_PRO_KEY = "unchat-last-pro";
+  var LAST_NORMAL_KEY = "unchat-last-normal-composer";
+  function currentGroup() {
+    if (currentMode === "voice") return "voice";
+    if (PRO_MODES.indexOf(currentMode) !== -1) return "pro";
+    return "normal";
+  }
+  function loadMode() {
+    try {
+      var s = localStorage.getItem(MODE_KEY);
+      if (s && MODES[s]) return s;
+    } catch (e) { /* ignore */ }
+    return "lawyer";
+  }
+  function saveMode(mode) {
+    try { localStorage.setItem(MODE_KEY, mode); } catch (e) { /* ignore */ }
+  }
+  function loadLastPro() {
+    try {
+      var s = localStorage.getItem(LAST_PRO_KEY);
+      if (s && PRO_MODES.indexOf(s) !== -1) return s;
+    } catch (e) { /* ignore */ }
+    return "lawyer";
+  }
+  function saveLastPro(mode) {
+    try { localStorage.setItem(LAST_PRO_KEY, mode); } catch (e) { /* ignore */ }
+  }
+  function loadLastNormalComposer() {
+    try {
+      var s = localStorage.getItem(LAST_NORMAL_KEY);
+      if (s === "photo" || s === "chat") return s;
+    } catch (e) { /* ignore */ }
+    return "chat";
+  }
+  function saveLastNormalComposer(mode) {
+    try { localStorage.setItem(LAST_NORMAL_KEY, mode); } catch (e) { /* ignore */ }
+  }
+
+  // Chat / Photo / Voice answer mode — what Send does. In the Normal group
+  // it is Chat or Photo; in the Voice group it is always Voice; in the
+  // Professional group it is always Chat.
   var COMPOSER_KEY = "unchat-composer-mode";
   var composerMode = "chat";
   function loadComposerMode() {
@@ -292,15 +343,73 @@
   }
   function setComposerMode(mode) {
     composerMode = mode;
-    if (chatModeBtn) chatModeBtn.classList.toggle("active", mode === "chat");
-    if (photoModeBtn) photoModeBtn.classList.toggle("active", mode === "photo");
-    if (voiceModeBtn) voiceModeBtn.classList.toggle("active", mode === "voice");
-    inputBox.placeholder = mode === "photo"
-      ? "Write your photo prompt..."
-      : mode === "voice"
-      ? "Write the text to speak..."
-      : MODES[currentMode].placeholder;
+    if (mode === "chat" || mode === "photo") saveLastNormalComposer(mode);
     saveComposerMode(mode);
+    refreshUI();
+  }
+
+  // One place that draws the whole footer from the state — every control
+  // appears only in the group where it is needed, so no option ever mixes
+  // with another.
+  function refreshUI() {
+    var group = currentGroup();
+    document.querySelectorAll("[data-group]").forEach(function (b) {
+      b.classList.toggle("active", b.dataset.group === group);
+    });
+    if (proSubTabs) proSubTabs.style.display = group === "pro" ? "" : "none";
+    document.querySelectorAll(".sub-btn").forEach(function (b) {
+      b.classList.toggle("active", b.dataset.mode === currentMode);
+    });
+    subtitle.textContent = MODES[currentMode].subtitle;
+    if (group === "voice") inputBox.placeholder = "Write the text to speak...";
+    else if (group === "normal" && composerMode === "photo") inputBox.placeholder = "Write your photo prompt...";
+    else inputBox.placeholder = MODES[currentMode].placeholder;
+    // Chat model picker: Professional + Normal Chat only. It does not
+    // affect photos (prompt expansion always uses the default) or voice,
+    // so it stays out of the Photo and Voice groups entirely.
+    if (chatModelRow) chatModelRow.style.display = (group === "pro" || (group === "normal" && composerMode === "chat")) ? "" : "none";
+    // Chat/Photo toggle: only in the Normal group.
+    if (answerToggle) answerToggle.style.display = group === "normal" ? "" : "none";
+    if (chatModeBtn) chatModeBtn.classList.toggle("active", composerMode === "chat");
+    if (photoModeBtn) photoModeBtn.classList.toggle("active", composerMode === "photo");
+    // Quick actions: Normal (chat/photo controls) + Voice (voice picker only).
+    if (quickActions) quickActions.style.display = (group === "normal" || group === "voice") ? "" : "none";
+    var isPhoto = group === "normal" && composerMode === "photo";
+    var isChat = group === "normal" && composerMode === "chat";
+    if (scamChip) scamChip.style.display = isChat ? "" : "none";
+    if (imageModelSelect) imageModelSelect.style.display = isPhoto ? "" : "none";
+    if (imageBtn) imageBtn.style.display = isPhoto ? "" : "none";
+    if (refPhotoBtn) refPhotoBtn.style.display = isPhoto ? "" : "none";
+    if (refPhotoChip) refPhotoChip.style.display = (isPhoto && refPhoto) ? "" : "none";
+    if (editPhotoChip) editPhotoChip.style.display = (isPhoto && editPhoto) ? "" : "none";
+    if (voiceSelect) voiceSelect.style.display = group === "voice" ? "" : "none";
+    // Draft controls: Pro gets all three (I wrote in / Answer in / Improve);
+    // Normal gets only "Answer in"; Voice gets none.
+    if (composerTop) composerTop.style.display = group === "voice" ? "none" : "";
+    if (inputLangWrap) inputLangWrap.style.display = group === "pro" ? "" : "none";
+    if (answerLangWrap) answerLangWrap.style.display = group === "voice" ? "none" : "";
+    if (improveBtn) improveBtn.style.display = group === "pro" ? "" : "none";
+    // Translate row: everywhere except Voice (there is no text to translate).
+    if (translateRow) translateRow.style.display = group === "voice" ? "none" : "";
+  }
+
+  // Switch to a group: Professional remembers the last pro persona,
+  // Normal remembers Chat or Photo, Voice is always Voice.
+  function switchGroup(group) {
+    if (group === "pro") {
+      currentMode = loadLastPro();
+      composerMode = "chat";
+    } else if (group === "voice") {
+      currentMode = "voice";
+      composerMode = "voice";
+    } else {
+      currentMode = "normal";
+      composerMode = loadLastNormalComposer();
+    }
+    saveMode(currentMode);
+    saveComposerMode(composerMode);
+    refreshUI();
+    render();
   }
 
   function loadHistories() {
@@ -500,17 +609,13 @@
   function switchMode(mode) {
     if (!MODES[mode]) return;
     currentMode = mode;
-    document.querySelectorAll(".mode-btn").forEach(function (b) {
-      b.classList.toggle("active", b.dataset.mode === mode);
-    });
-    subtitle.textContent = MODES[mode].subtitle;
-    inputBox.placeholder = composerMode === "photo"
-      ? "Write your photo prompt..."
-      : composerMode === "voice"
-      ? "Write the text to speak..."
-      : MODES[mode].placeholder;
-    inputLangWrap.style.display = PRO_MODES.indexOf(mode) !== -1 ? "" : "none";
-    if (quickActions) quickActions.style.display = mode === "normal" ? "" : "none";
+    if (PRO_MODES.indexOf(mode) !== -1) {
+      saveLastPro(mode);
+      composerMode = "chat";
+    }
+    saveMode(mode);
+    saveComposerMode(composerMode);
+    refreshUI();
     render();
   }
 
@@ -718,14 +823,16 @@
     inputBox.style.height = Math.min(inputBox.scrollHeight, 140) + "px";
   }
 
-  // Events
-  document.querySelectorAll(".mode-btn").forEach(function (b) {
-    b.addEventListener("click", function () { switchMode(b.dataset.mode); });
+  // Events — groups first, then the persona inside Professional, then the
+  // Chat/Photo choice inside Normal. Each control lives in one group only.
+  document.querySelectorAll("[data-group]").forEach(function (b) {
+    b.addEventListener("click", function () { switchGroup(b.dataset.group); inputBox.focus(); });
   });
-  // Chat / Photo answer mode: two buttons, explicit choice, stays picked.
+  document.querySelectorAll(".sub-btn").forEach(function (b) {
+    b.addEventListener("click", function () { switchMode(b.dataset.mode); inputBox.focus(); });
+  });
   if (chatModeBtn) chatModeBtn.addEventListener("click", function () { setComposerMode("chat"); inputBox.focus(); });
   if (photoModeBtn) photoModeBtn.addEventListener("click", function () { setComposerMode("photo"); inputBox.focus(); });
-  if (voiceModeBtn) voiceModeBtn.addEventListener("click", function () { setComposerMode("voice"); inputBox.focus(); });
   // Normal mode shortcut: tap "Scam Analysis" and a ready case form opens
   // right here in Normal mode — fill in the blanks and send.
   if (scamChip) {
@@ -784,7 +891,6 @@
       saveVoice(voiceSelect.value);
     });
   }
-  if (voiceBtn) voiceBtn.addEventListener("click", function () { generateVoice(); });
   sendBtn.addEventListener("click", sendMessage);
   improveBtn.addEventListener("click", improveDraft);
   // "I wrote in" is Auto by default — the app detects the language itself.
@@ -811,7 +917,27 @@
     }
   });
 
-  setComposerMode(loadComposerMode());
+  // Restore where he was: group + persona + composer. Migration from the
+  // old layout: a saved "voice" composer opens the Voice group, a saved
+  // "photo" opens Normal + Photo.
+  var savedMode = loadMode();
+  var savedComposer = loadComposerMode();
+  if (savedMode === "voice" || savedComposer === "voice") {
+    currentMode = "voice";
+    composerMode = "voice";
+  } else if (savedComposer === "photo") {
+    currentMode = "normal";
+    composerMode = "photo";
+  } else if (PRO_MODES.indexOf(savedMode) !== -1) {
+    currentMode = savedMode;
+    composerMode = "chat";
+  } else {
+    currentMode = "normal";
+    composerMode = "chat";
+  }
+  saveMode(currentMode);
+  saveComposerMode(composerMode);
+  refreshUI();
   updateRefPhotoUI();
-  switchMode(currentMode);
+  render();
 })();
