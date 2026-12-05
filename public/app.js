@@ -99,7 +99,8 @@
     try { localStorage.setItem(CHAT_MODEL_KEY, model); } catch (e) { /* ignore */ }
   }
 
-  // Real voices for the Voice tab (AudioDojo / Kokoro-82M).
+  // Real voices for the Voice tab (AudioDojo / Kokoro-82M). "myvoice" is
+  // the user's own recorded voice — cloned by Qwen3-TTS on the same chute.
   var VOICES = {
     af_heart: "Heart – female, US",
     af_bella: "Bella – female, US",
@@ -109,6 +110,7 @@
     bm_george: "George – male, UK",
     hf_alpha: "Alpha – female, Hindi",
     hm_omega: "Omega – male, Hindi",
+    myvoice: "My voice",
   };
   var VOICE_KEY = "unchat-voice";
   function loadVoice() {
@@ -120,6 +122,136 @@
   }
   function saveVoice(voice) {
     try { localStorage.setItem(VOICE_KEY, voice); } catch (e) { /* ignore */ }
+  }
+
+  // "My voice": the user records their own voice once (~6 seconds of clear
+  // speech). It is saved in their browser only, and the clone endpoint
+  // speaks every text in that voice — exactly like the built-in voices.
+  var MY_VOICE_KEY = "unchat-my-voice";
+  var MY_VOICE_MAX_SEC = 6;
+  var myVoiceSample = null;
+  function loadMyVoice() {
+    if (myVoiceSample) return myVoiceSample;
+    try {
+      var saved = localStorage.getItem(MY_VOICE_KEY);
+      if (saved && saved.indexOf("data:audio/") === 0) { myVoiceSample = saved; return saved; }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+  function saveMyVoice(dataUrl) {
+    myVoiceSample = dataUrl;
+    try {
+      if (dataUrl) localStorage.setItem(MY_VOICE_KEY, dataUrl);
+      else localStorage.removeItem(MY_VOICE_KEY);
+    } catch (e) { /* storage full — the sample still works this session */ }
+    updateMyVoiceUI();
+  }
+  function updateMyVoiceUI() {
+    // The chip + record button live only in the Voice group; refreshUI
+    // draws them from the state.
+    refreshUI();
+  }
+  function arrayBufferToBase64(buf) {
+    var bytes = new Uint8Array(buf);
+    var bin = "";
+    var CHUNK = 8192;
+    for (var i = 0; i < bytes.length; i += CHUNK) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    return btoa(bin);
+  }
+  function encodeWav16k(samples) {
+    // Float32Array, 16 kHz mono, -1..1 → 16-bit PCM WAV bytes.
+    var n = samples.length;
+    var buf = new ArrayBuffer(44 + n * 2);
+    var v = new DataView(buf);
+    function str(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+    str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE");
+    str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true); v.setUint32(24, 16000, true);
+    v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, "data"); v.setUint32(40, n * 2, true);
+    for (var i = 0; i < n; i++) {
+      var s = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(44 + i * 2, s < 0 ? s * 32768 : s * 32767, true);
+    }
+    return buf;
+  }
+  // Turn a recorded/uploaded audio blob into a 6-second 16 kHz mono WAV
+  // (base64 data URL) — the format the voice clone endpoint wants.
+  function processVoiceSample(blob, done) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { showToast("This browser cannot process audio — try Chrome"); done(null); return; }
+    var ctx = new AC();
+    blob.arrayBuffer().then(function (ab) {
+      return ctx.decodeAudioData(ab);
+    }).then(function (audioBuf) {
+      var ch = audioBuf.getChannelData(0);
+      var ratio = audioBuf.sampleRate / 16000;
+      var max = MY_VOICE_MAX_SEC * 16000;
+      var outLen = Math.min(Math.floor(ch.length / ratio), max);
+      var out = new Float32Array(outLen);
+      for (var i = 0; i < outLen; i++) out[i] = ch[Math.floor(i * ratio)];
+      var b64 = arrayBufferToBase64(encodeWav16k(out));
+      done("data:audio/wav;base64," + b64);
+      if (ctx.close) ctx.close();
+    }).catch(function () {
+      showToast("That audio could not be read — try recording again");
+      done(null);
+    });
+  }
+  // Record the user's own voice: tap once to start, tap again to stop
+  // (stops by itself after 8 seconds). Speak clearly for ~6 seconds.
+  var myVoiceRecorder = null;
+  var myVoiceChunks = [];
+  var myVoiceTimer = null;
+  var myVoiceSeconds = 0;
+  function updateRecordBtn() {
+    if (!recordVoiceLabel) return;
+    recordVoiceLabel.textContent = myVoiceRecorder
+      ? "Stop recording (" + myVoiceSeconds + "s)"
+      : "Record my voice";
+  }
+  function stopMyVoiceRecording() {
+    if (myVoiceTimer) { clearInterval(myVoiceTimer); myVoiceTimer = null; }
+    if (myVoiceRecorder && myVoiceRecorder.state !== "inactive") myVoiceRecorder.stop();
+    updateRecordBtn();
+  }
+  function startMyVoiceRecording() {
+    if (myVoiceRecorder) { stopMyVoiceRecording(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast("This browser cannot record — try Chrome");
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      myVoiceChunks = [];
+      myVoiceRecorder = new MediaRecorder(stream);
+      myVoiceRecorder.ondataavailable = function (e) { if (e.data && e.data.size) myVoiceChunks.push(e.data); };
+      myVoiceRecorder.onstop = function () {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        var blob = new Blob(myVoiceChunks, { type: (myVoiceRecorder && myVoiceRecorder.mimeType) || "audio/webm" });
+        myVoiceRecorder = null;
+        updateRecordBtn();
+        processVoiceSample(blob, function (dataUrl) {
+          if (dataUrl) {
+            saveMyVoice(dataUrl);
+            voiceSelect.value = "myvoice";
+            saveVoice("myvoice");
+            showToast("My voice saved — type the text and Send to hear it in your voice");
+          }
+        });
+      };
+      myVoiceRecorder.start();
+      myVoiceSeconds = 0;
+      updateRecordBtn();
+      myVoiceTimer = setInterval(function () {
+        myVoiceSeconds++;
+        updateRecordBtn();
+        if (myVoiceSeconds >= 8) stopMyVoiceRecording();
+      }, 1000);
+    }).catch(function () {
+      showToast("Microphone is blocked — allow microphone access and try again");
+    });
   }
 
   // Reference photo: the user uploads one photo (their face), it stays
@@ -273,6 +405,12 @@
   var chatModelRow = document.getElementById("chatModelRow");
   var answerToggle = document.getElementById("answerToggle");
   var voiceSelect = document.getElementById("voiceSelect");
+  var recordVoiceBtn = document.getElementById("recordVoiceBtn");
+  var recordVoiceLabel = document.getElementById("recordVoiceLabel");
+  var uploadVoiceBtn = document.getElementById("uploadVoiceBtn");
+  var myVoiceChip = document.getElementById("myVoiceChip");
+  var myVoiceRemove = document.getElementById("myVoiceRemove");
+  var myVoiceInput = document.getElementById("myVoiceInput");
   var imageBtn = document.getElementById("imageBtn");
   var refPhotoBtn = document.getElementById("refPhotoBtn");
   var refPhotoInput = document.getElementById("refPhotoInput");
@@ -395,6 +533,11 @@
     if (refPhotoChip) refPhotoChip.style.display = (isPhoto && refPhoto) ? "" : "none";
     if (editPhotoChip) editPhotoChip.style.display = (isPhoto && editPhoto) ? "" : "none";
     if (voiceSelect) voiceSelect.style.display = group === "voice" ? "" : "none";
+    // "My voice" controls: record / upload / saved chip — Voice group only.
+    if (recordVoiceBtn) recordVoiceBtn.style.display = group === "voice" ? "" : "none";
+    if (uploadVoiceBtn) uploadVoiceBtn.style.display = group === "voice" ? "" : "none";
+    if (myVoiceChip) myVoiceChip.style.display = (group === "voice" && loadMyVoice()) ? "" : "none";
+    if (recordVoiceBtn) recordVoiceBtn.classList.toggle("has-ref", !!loadMyVoice());
     // Draft controls: Pro gets all three (I wrote in / Answer in / Improve);
     // Normal gets only "Answer in"; Voice gets none.
     if (composerTop) composerTop.style.display = group === "voice" ? "none" : "";
@@ -763,6 +906,17 @@
     }
     if (busy) return;
     var voice = loadVoice();
+    var refAudio = null;
+    if (voice === "myvoice") {
+      // Clone from his own recorded voice — without a sample there is
+      // nothing to clone from, so ask him to record first.
+      refAudio = loadMyVoice();
+      if (!refAudio) {
+        showToast("Record your voice first — tap 'Record my voice'");
+        inputBox.focus();
+        return;
+      }
+    }
     inputBox.value = "";
     autoResize();
     addMessage("user", "Voice: " + text);
@@ -772,7 +926,7 @@
       var res = await fetch("/api/voice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text, voice: voice }),
+        body: JSON.stringify({ text: text, voice: voice, refAudio: refAudio || undefined }),
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
@@ -914,6 +1068,33 @@
     voiceSelect.value = loadVoice();
     voiceSelect.addEventListener("change", function () {
       saveVoice(voiceSelect.value);
+    });
+  }
+  // "My voice": record it, or upload a short clip instead — either way it
+  // becomes a voice in the picker, and everything works the same as the
+  // built-in voices (Send, Download voice, Refresh voice).
+  if (recordVoiceBtn) recordVoiceBtn.addEventListener("click", function () { startMyVoiceRecording(); });
+  if (uploadVoiceBtn && myVoiceInput) {
+    uploadVoiceBtn.addEventListener("click", function () { myVoiceInput.click(); });
+    myVoiceInput.addEventListener("change", function () {
+      var file = myVoiceInput.files && myVoiceInput.files[0];
+      if (!file) return;
+      processVoiceSample(file, function (dataUrl) {
+        if (dataUrl) {
+          saveMyVoice(dataUrl);
+          voiceSelect.value = "myvoice";
+          saveVoice("myvoice");
+          showToast("My voice saved — type the text and Send to hear it in your voice");
+        }
+      });
+      myVoiceInput.value = "";
+    });
+  }
+  if (myVoiceRemove) {
+    myVoiceRemove.addEventListener("click", function () {
+      saveMyVoice(null);
+      if (voiceSelect.value === "myvoice") { voiceSelect.value = "af_heart"; saveVoice("af_heart"); }
+      showToast("My voice removed");
     });
   }
   sendBtn.addEventListener("click", sendMessage);

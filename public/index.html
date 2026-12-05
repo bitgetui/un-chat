@@ -115,7 +115,21 @@
         <option value="bm_george">George – male, UK</option>
         <option value="hf_alpha">Alpha – female, Hindi</option>
         <option value="hm_omega">Omega – male, Hindi</option>
+        <option value="myvoice">My voice</option>
       </select>
+      <button id="recordVoiceBtn" class="quick-chip" type="button" title="Record your voice — speak clearly for about 6 seconds">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        <span id="recordVoiceLabel">Record my voice</span>
+      </button>
+      <button id="uploadVoiceBtn" class="quick-chip" type="button" title="Upload a short voice clip instead of recording">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>Upload voice</span>
+      </button>
+      <span id="myVoiceChip" class="ref-chip" style="display: none;" title="Your voice is saved">
+        <span class="my-voice-tag">My voice ✓</span>
+        <button id="myVoiceRemove" class="ref-remove" type="button" title="Remove my voice" aria-label="Remove my voice">×</button>
+      </span>
+      <input id="myVoiceInput" type="file" accept="audio/*" hidden>
       <button id="refPhotoBtn" class="quick-chip" type="button" title="Upload a reference photo — generated photos keep the same face">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <span>Reference photo</span>
@@ -162,6 +176,6 @@
   </footer>
 </div>
 <div id="toast" class="toast" role="status"></div>
-<script src="app.js?v=4.2"></script>
+<script src="app.js?v=4.3"></script>
 </body>
 </html>
