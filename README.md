@@ -80,6 +80,11 @@ No login. The API key is kept server-side only — it is never sent to the brows
    (81–85%). The % for GLM and DeepSeek come from those published SWE-bench
    scores; Qwen, Gemma and Inkling % are estimates from their size/class, not
    measured benchmarks — the picker says so in its tooltip.
+   **v3.8 (2026-12-05 ~17:39, his order): Voice is now its own mode, like
+   Photo.** A third button — Voice — sits next to Chat and Photo above the
+   keyboard. In Voice mode, Send always speaks the text out loud (same
+   AudioDojo TTS + picked voice as the Generate voice button, which stays in
+   Normal mode). The choice persists after reload, and works from any tab.
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.
