@@ -383,8 +383,13 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Reference photo is too large." });
       }
       const model = refImage ? "reference" : (IMAGE_MODELS[payload.model] ? payload.model : "flux");
+      // Editing a photo (payload.edit): the prompt is an instruction
+      // ("change the dress to blue") — send it as-is, do NOT expand it
+      // into a scene description. A reference face (no edit flag) keeps
+      // the expansion, since that prompt describes a new scene.
+      const isEdit = refImage && payload.edit === true;
       let finalPrompt = prompt.slice(0, 2000);
-      if (finalPrompt.split(/\s+/).length < 15) {
+      if (!isEdit && finalPrompt.split(/\s+/).length < 15) {
         try {
           finalPrompt = await expandPhotoPrompt(finalPrompt);
         } catch (e) {
@@ -392,7 +397,9 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (refImage) {
-        finalPrompt = "Keep the exact same face and identity of the person in the reference photo. " + finalPrompt;
+        finalPrompt = isEdit
+          ? "Edit this photo. Keep everything the same except for the requested change. " + finalPrompt
+          : "Keep the exact same face and identity of the person in the reference photo. " + finalPrompt;
       }
       let buf = null;
       let lastErr = null;
