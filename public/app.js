@@ -19,6 +19,51 @@
   var PRO_MODES = ["lawyer", "officer", "care"];
   var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
 
+  // Photo models, named UN1–UN4 on the site.
+  var IMAGE_MODELS = {
+    flux: "UN1 – Fast",
+    dreamshaper: "UN2 – Art",
+    ilustmix: "UN3 – Anime",
+    juggernaut: "UN4 – Real",
+  };
+  var IMAGE_MODEL_KEY = "unchat-image-model";
+
+  function loadImageModel() {
+    try {
+      var saved = localStorage.getItem(IMAGE_MODEL_KEY);
+      if (saved && IMAGE_MODELS[saved]) return saved;
+    } catch (e) { /* ignore */ }
+    return "flux";
+  }
+
+  function saveImageModel(model) {
+    try { localStorage.setItem(IMAGE_MODEL_KEY, model); } catch (e) { /* ignore */ }
+  }
+
+  // Does this message ask for a photo? (English, Bangla, Banglish —
+  // including his spellings: ganarat, genarat, sexcy, chobi...)
+  function isPhotoRequest(text) {
+    var t = " " + text.toLowerCase() + " ";
+    var make = /(generat|genarat|ganarat|jenarat|genrat|make|create|draw|banaw|banao|বানাও|তৈরি|আঁক|deow|dow|dao|chai|lagbe|dorkar)/.test(t);
+    var thing = /(photo|image|picture|\bpic\b|chobi|ছবি|poster|wallpaper|logo|thumbnail|avatar|painting)/.test(t);
+    if (make && thing) return true;
+    if (/^\s*(photo of|image of|picture of|chobi|ছবি|ekta chobi|akta chobi)/.test(t)) return true;
+    // A bare descriptive prompt ("a photorealistic portrait of a woman",
+    // "red scooter, photorealistic") is also a photo request.
+    if (/(photorealistic|photoreal|portrait|painting|anime|cinematic|3d render)/.test(t) &&
+        (make || /\bof (a|an|the)\b/.test(t) || /^\s*(a|an|ekta|akta)\s/.test(t))) return true;
+    return false;
+  }
+
+  // First understand what KIND of photo it is, then pick the model for it.
+  function pickModelForPrompt(text) {
+    var t = text.toLowerCase();
+    if (/(anime|cartoon|manga|illustration|illustrated|chibi|ghibli|comic)/.test(t)) return "ilustmix";
+    if (/(photoreal|realistic|real photo|photograph|dslr|cinematic|sexy|sexcy|glamorous|glamour|fashion|bikini|lingerie)/.test(t)) return "juggernaut";
+    if (/(painting|oil paint|watercolor|fantasy art|digital art|concept art|artwork)/.test(t)) return "dreamshaper";
+    return loadImageModel(); // no type hint — keep the model he picked
+  }
+
   var chatBox = document.getElementById("chatBox");
   var inputBox = document.getElementById("inputBox");
   var sendBtn = document.getElementById("sendBtn");
@@ -87,10 +132,14 @@
         img.src = m.image;
         img.alt = m.prompt || "Generated photo";
         div.appendChild(img);
+        var cap = document.createElement("span");
+        cap.className = "img-model";
+        cap.textContent = "Made with " + (IMAGE_MODELS[m.model] || "UN1 – Fast");
+        div.appendChild(cap);
         var dl = document.createElement("a");
         dl.className = "img-download";
         dl.href = m.image;
-        dl.download = "un-chat-photo.jpg";
+        dl.download = "un-chat-photo-" + (m.model || "flux") + ".jpg";
         dl.textContent = "Download photo";
         div.appendChild(dl);
         chatBox.appendChild(div);
@@ -148,8 +197,8 @@
     render();
   }
 
-  function addImageMessage(dataUrl, prompt) {
-    histories[currentMode].push({ role: "assistant", content: "[Photo]", image: dataUrl, prompt: prompt || "" });
+  function addImageMessage(dataUrl, prompt, model) {
+    histories[currentMode].push({ role: "assistant", content: "[Photo]", image: dataUrl, prompt: prompt || "", model: model || "flux" });
     saveHistory(currentMode);
     render();
   }
@@ -213,6 +262,16 @@
   async function sendMessage() {
     var text = inputBox.value.trim();
     if (!text || busy) return;
+    // Smart send: a photo request works from ANY mode — no mode switching.
+    // The app first understands what kind of photo it is, picks the model
+    // for it, and generates it. Everything else goes to the current mode.
+    if (isPhotoRequest(text)) {
+      var autoModel = pickModelForPrompt(text);
+      if (imageModelSelect) imageModelSelect.value = autoModel;
+      saveImageModel(autoModel);
+      generateImage(text, autoModel);
+      return;
+    }
     inputBox.value = "";
     autoResize();
     addMessage("user", text);
@@ -241,20 +300,22 @@
     inputBox.focus();
   }
 
-  async function generateImage() {
-    var prompt = inputBox.value.trim();
+  async function generateImage(prompt, model) {
+    prompt = (prompt || inputBox.value.trim());
     if (!prompt) {
       addMessage("assistant", "Write your photo prompt in the box first, then tap Generate photo.");
       inputBox.focus();
       return;
     }
     if (busy) return;
-    var model = imageModelSelect ? imageModelSelect.value : "flux";
+    model = model || (imageModelSelect ? imageModelSelect.value : "flux");
+    if (imageModelSelect) imageModelSelect.value = model;
+    saveImageModel(model); // the choice stays selected — even after reload
     inputBox.value = "";
     autoResize();
     addMessage("user", "Photo: " + prompt);
     setBusy(true);
-    showTyping("Generating photo...");
+    showTyping("Generating photo with " + (IMAGE_MODELS[model] || model) + "...");
     try {
       var res = await fetch("/api/image", {
         method: "POST",
@@ -264,7 +325,7 @@
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
       hideTyping();
-      addImageMessage(data.image, prompt);
+      addImageMessage(data.image, data.prompt || prompt, model);
     } catch (err) {
       hideTyping();
       inputBox.value = prompt;
@@ -348,7 +409,14 @@
   }
   // Normal mode: tap "Generate photo" to turn the typed prompt into a photo.
   if (imageBtn) {
-    imageBtn.addEventListener("click", generateImage);
+    imageBtn.addEventListener("click", function () { generateImage(); });
+  }
+  // The photo model he picks stays picked — restore it on load, save on change.
+  if (imageModelSelect) {
+    imageModelSelect.value = loadImageModel();
+    imageModelSelect.addEventListener("change", function () {
+      saveImageModel(imageModelSelect.value);
+    });
   }
   sendBtn.addEventListener("click", sendMessage);
   improveBtn.addEventListener("click", improveDraft);
