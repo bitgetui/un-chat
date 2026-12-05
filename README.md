@@ -107,6 +107,12 @@ No login. The API key is kept server-side only — it is never sent to the brows
    ("Reference photo set — every photo will keep this face"), and a photo
    the browser cannot read (wrong format, broken file) now says so plainly
    instead of failing later with a confusing error.
+   **v4.2 (2026-12-05 ~18:15, his order): Refresh voice + whole site
+   zoomed out 10%.** Every generated voice now has a **Refresh voice**
+   button under it — tap it to speak the same text again, in the voice
+   picked right now (change the voice picker first to hear the same text
+   in a new voice). The whole site renders at 90% (`html { zoom: 0.9 }`),
+   so more of the chat fits on screen.
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.
