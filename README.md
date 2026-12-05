@@ -21,10 +21,10 @@ No login. The API key is kept server-side only — it is never sent to the brows
    Answers only what is asked — no extra steps, no helpline numbers. There is a
    **Scam Analysis** button in Normal mode — tap it and a ready case form opens
    right here. **Photo generation** is in Normal mode too: type a prompt, pick a
-   model (Auto, UN1 Fast, UN2 Art, UN3 Anime, UN4 Real — open uncensored models
+   model (Auto, Unreal Fast, Unreal Art, Unreal Anime, Unreal Photo — open uncensored models
    on Chutes, same API key), tap **Generate photo**. **Auto mode** (the default)
-   picks the best model for each photo by itself — anime → UN3, photorealistic
-   or glamorous → UN4, painting → UN2, anything else → UN1 Fast — and the photo
+   picks the best model for each photo by itself — anime → Unreal Anime, photorealistic
+   or glamorous → Unreal Photo, painting → Unreal Art, anything else → Unreal Fast — and the photo
    caption shows which model was used. A manual pick always wins over Auto, and
    the choice you pick stays picked, even after reload. **Chat / Photo buttons
    (v3.2):** two buttons above the keyboard — **Chat** and **Photo**. Tap **Photo**
@@ -40,7 +40,7 @@ No login. The API key is kept server-side only — it is never sent to the brows
    browser; every photo after that is made with the image-edit chute
    chute (same Chutes key, `image_b64s` input, 4-step edit, ~8s), which keeps
    the exact same face and identity in the new scene — the photo caption says
-   "Made with Reference photo" and the UN1–UN4 model dropdown is disabled while
+   "Made with Reference photo" and the Unreal model dropdown is disabled while
    a reference is set. Tap the thumbnail's × to remove it. Without a reference,
    photos use the text-to-image models as before. **Edit a photo (v3.4):** every
    generated photo has an "Edit this photo" button — tap it and type what to
@@ -52,11 +52,11 @@ No login. The API key is kept server-side only — it is never sent to the brows
    straight into the chat with Ctrl+V; it becomes the reference photo, the same
    as uploading one. On a phone the browser does not deliver image pastes, so
    use the Reference photo button there. **Auto fix (v3.6):** the photo dropdown
-   used to flip to the model that just ran (e.g. UN4 – Real) after one Auto
-   photo — and then every photo after that ran Real until the page was reloaded.
+   used to flip to the model that just ran (e.g. Unreal Photo) after one Auto
+   photo — and then every photo after that ran Unreal Photo until the page was reloaded.
    Now the dropdown keeps showing the user's own choice ("Auto"), and the
    photo's caption below it says which model actually ran. "Hot" now counts
-   as a glamorous-photo hint, so Auto picks UN4 – Real for hot photos.
+   as a glamorous-photo hint, so Auto picks Unreal Photo for hot photos.
    **Real voice (v3.6):** a "Generate voice" button + voice picker (Normal
    mode) — type the text, pick a voice (Heart/Bella/Adam/Michael US,
    Emma/George UK, Alpha/Omega Hindi), tap Generate voice; the AudioDojo TTS
@@ -93,12 +93,20 @@ No login. The API key is kept server-side only — it is never sent to the brows
    **Professional** holds Cyber Lawyer, IT Officer, Wedom Care (sub-tabs
    under it) — "I wrote in" / "Answer in" / Improve / Translate live only
    here. **Normal** holds free chat + Photo (Chat/Photo toggle, photo model
-   dropdown — Auto + UN1–UN4, all uncensored — Generate photo and Reference
+   dropdown — Auto + Unreal Fast/Art/Anime/Photo, all uncensored — Generate photo and Reference
    photo live only here; Scam Analysis chip only in Chat). **Voice** holds
    only the voice picker + Send — no chat model, no photo controls, no
    Translate. The Chat model picker (Ishan names + %) shows only in
    Professional and in Normal Chat. Group + persona + Chat/Photo choice all
    stay picked after reload.
+   **v4.1 (2026-12-05 ~18:04, his order): Reference photo fixed properly
+   + Unreal names.** The photo models are now **Unreal Fast**, **Unreal Art**,
+   **Unreal Anime**, **Unreal Photo** — Auto stays Auto; all uncensored. The reference photo flow was tested
+   live end to end (edit chute returns a real photo in ~12s, same face).
+   Two real fixes: uploading a reference photo now says so out loud
+   ("Reference photo set — every photo will keep this face"), and a photo
+   the browser cannot read (wrong format, broken file) now says so plainly
+   instead of failing later with a confusing error.
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.
