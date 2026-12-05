@@ -43,7 +43,10 @@ const MODEL = CHAT_MODELS.glm;
 // Voice generation — AudioDojo TTS chute (Kokoro-82M): real voices,
 // 24 kHz WAV. Same Chutes key, flat JSON, returns WAV bytes.
 const AUDIO_URL = "https://vonkaiser-audiodojo.chutes.ai/speak";
-const VOICES = ["af_heart", "af_bella", "am_adam", "am_michael", "bf_emma", "bm_george", "hf_alpha", "hm_omega"];
+// Voice cloning (Qwen3-TTS 1.7B Base) on the same AudioDojo chute —
+// a 6-second reference clip is enough to speak any text in that voice.
+const CLONE_URL = "https://vonkaiser-audiodojo.chutes.ai/tts/qwen3clone";
+const VOICES = ["af_heart", "af_bella", "am_adam", "am_michael", "bf_emma", "bm_george", "hf_alpha", "hm_omega", "myvoice"];
 
 const LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
 
@@ -342,6 +345,35 @@ async function callVoice(text, voice) {
   }
 }
 
+// Voice cloning: speak the text in the voice from a short reference clip
+// (the user's own recorded voice). Same chute, same key, same price.
+async function callClone(text, refAudioB64) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 180000);
+  try {
+    const res = await fetch(CLONE_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${CHUTES_API_KEY}`,
+      },
+      body: JSON.stringify({ text, ref_audio_b64: refAudioB64, trim_sample: true }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const t = await res.text().catch(() => "");
+      throw new Error(`Voice clone error ${res.status}${t ? ": " + t.slice(0, 200) : ""}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.toString("ascii", 0, 4) !== "RIFF") {
+      throw new Error("Voice clone returned no audio");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
@@ -482,11 +514,23 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Voice text is too long — keep it under 1000 characters." });
       }
       const voice = VOICES.includes(payload.voice) ? payload.voice : "af_heart";
+      // "My voice": clone from the user's own recorded voice sample
+      // (base64 WAV, max ~6s) sent with the request. Without a sample,
+      // there is nothing to clone from.
+      let refAudio = "";
+      if (voice === "myvoice") {
+        refAudio = typeof payload.refAudio === "string" ? payload.refAudio.trim() : "";
+        refAudio = refAudio.replace(/^data:audio\/[a-z0-9]+;base64,/, "");
+        if (!refAudio) return sendJson(res, 400, { error: "Record your voice first — tap 'Record my voice' in the Voice tab." });
+        if (refAudio.length > 1_500_000) {
+          return sendJson(res, 400, { error: "Voice sample is too large — record a shorter clip (about 6 seconds)." });
+        }
+      }
       let buf = null;
       let lastErr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          buf = await callVoice(text, voice);
+          buf = voice === "myvoice" ? await callClone(text, refAudio) : await callVoice(text, voice);
           break;
         } catch (e) {
           lastErr = e;
