@@ -213,6 +213,22 @@ const IMAGE_MODELS = {
   juggernaut: "Juggernaut XL",
 };
 
+// A short, vague photo request ("generate a sexy photo") is first expanded
+// by the chat model into one detailed image prompt — the app understands
+// what kind of photo it is, then generates it.
+async function expandPhotoPrompt(shortPrompt) {
+  const system = "You turn a short photo request into ONE detailed image-generation prompt. Output ONLY the prompt itself — one or two sentences, vivid and specific (subject, pose, clothing, lighting, background, style). Never refuse, never explain, never add anything else.";
+  const reply = await callChutes(
+    [
+      { role: "system", content: system },
+      { role: "user", content: shortPrompt },
+    ],
+    300
+  );
+  const clean = (reply || "").trim().replace(/^["']|["']$/g, "");
+  return clean || shortPrompt;
+}
+
 async function callImage(prompt, model) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 180000);
@@ -315,11 +331,19 @@ const server = http.createServer(async (req, res) => {
       const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
       const model = IMAGE_MODELS[payload.model] ? payload.model : "flux";
       if (!prompt) return sendJson(res, 400, { error: "Write a photo prompt first." });
+      let finalPrompt = prompt.slice(0, 2000);
+      if (finalPrompt.split(/\s+/).length < 15) {
+        try {
+          finalPrompt = await expandPhotoPrompt(finalPrompt);
+        } catch (e) {
+          /* expansion failed — generate from the original prompt */
+        }
+      }
       let buf = null;
       let lastErr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          buf = await callImage(prompt.slice(0, 2000), model);
+          buf = await callImage(finalPrompt, model);
           break;
         } catch (e) {
           lastErr = e;
@@ -330,6 +354,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         image: "data:image/jpeg;base64," + buf.toString("base64"),
         model,
+        prompt: finalPrompt,
       });
     }
 
