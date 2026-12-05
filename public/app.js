@@ -2,11 +2,18 @@
 // only talks to this app's own /api/chat endpoint.
 //
 // Professional modes (Lawyer / IT Officer / Wedom Care): the user IS the
-// professional. They write a draft in their own language ("I wrote in") and
+// professional. They write a draft in their own language ("I wrote in" is
+// Auto — the app detects Bangla, Hindi, or Romanized Bangla by itself) and
 // get a professional reply in the language they choose ("Answer in") — only
 // a light professional touch (about 5%), 95% their own words same-to-same,
 // every point kept, reply always finished. Normal mode is free chat on any
 // topic, plus scam analysis and photo generation.
+//
+// Two answer modes, chosen by two buttons above the keyboard:
+//   Chat  — Send answers the question (text, never a photo).
+//   Photo — Send generates a photo from ANY prompt, in any tab.
+// The choice is explicit — the app never guesses. It stays picked, even
+// after reload.
 (function () {
   "use strict";
 
@@ -14,7 +21,7 @@
     lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
-    normal: { name: "Normal", subtitle: "Ask anything — or generate a photo", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Type a message below to start — or type a photo prompt and tap Generate photo." },
+    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo to generate", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Chat to ask anything." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
   var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
@@ -42,19 +49,15 @@
     try { localStorage.setItem(IMAGE_MODEL_KEY, model); } catch (e) { /* ignore */ }
   }
 
-  // Does this message ask for a photo? (English, Bangla, Banglish —
-  // including his spellings: ganarat, genarat, sexcy, chobi...)
-  function isPhotoRequest(text) {
-    var t = " " + text.toLowerCase() + " ";
-    var make = /(generat|genarat|ganarat|jenarat|genrat|make|create|draw|banaw|banao|বানাও|তৈরি|আঁক|deow|dow|dao|chai|lagbe|dorkar)/.test(t);
-    var thing = /(photo|image|picture|\bpic\b|chobi|ছবি|poster|wallpaper|logo|thumbnail|avatar|painting)/.test(t);
-    if (make && thing) return true;
-    if (/^\s*(photo of|image of|picture of|chobi|ছবি|ekta chobi|akta chobi)/.test(t)) return true;
-    // A bare descriptive prompt ("a photorealistic portrait of a woman",
-    // "red scooter, photorealistic") is also a photo request.
-    if (/(photorealistic|photoreal|portrait|painting|anime|cinematic|3d render)/.test(t) &&
-        (make || /\bof (a|an|the)\b/.test(t) || /^\s*(a|an|ekta|akta)\s/.test(t))) return true;
-    return false;
+  // "I wrote in" is Auto: detect the language the user actually wrote in.
+  // Bengali script → Bangla, Devanagari → Hindi, Romanized Bangla words
+  // (ami, koro, ganart, chobi...) → Bangla, anything else → English.
+  var BANGLISH_WORDS = /\b(ami|tumi|apni|apnake|amake|tomake|tmr|tmi|amr|koro|korbo|korbe|korchi|korlam|chai|lagbe|dorkar|akta|ekta|eita|oita|sheta|kivabe|keno|kemon|kothay|kokhon|koto|amar|tomar|tar|hobe|hoyeche|hoyaca|hoya|gese|gache|ganarat|ganart|genarat|jenarat|chobi|mayer|meye|chele|bhalo|valo|taka|dao|dow|daw|dibo|diba|nibo|jabo|asbo|achi|ache|nei|nai|parbo|parbe|jani|bujhi|bujlam|thik|bhul|shundor|sundor|boro|choto|notun|kotha|bolbo|bolo|shuno|shono|dekho|dekhi|holo|ashche|jachche|khub|onek|ki|ta|na|hoy|jay|ase|kore|theke|diye|jonno|shathe|sathe|pore|akhon|ekhon|tokhon|shekhane|ekhane|okhane)\b/;
+  function detectInputLanguage(text) {
+    if (/[\u0980-\u09FF]/.test(text)) return "bn";
+    if (/[\u0900-\u097F]/.test(text)) return "hi";
+    if (BANGLISH_WORDS.test(text.toLowerCase())) return "bn";
+    return "en";
   }
 
   // First understand what KIND of photo it is, then pick the model for it.
@@ -80,13 +83,38 @@
   var scamChip = document.getElementById("scamChip");
   var imageModelSelect = document.getElementById("imageModelSelect");
   var imageBtn = document.getElementById("imageBtn");
+  var chatModeBtn = document.getElementById("chatModeBtn");
+  var photoModeBtn = document.getElementById("photoModeBtn");
   var translateRow = document.getElementById("translateRow");
 
   var currentMode = "lawyer";
   var language = "en";
-  var inputLanguage = "bn";
+  var inputLanguage = "auto"; // Auto: detect the language of each message
   var busy = false;
   var histories = loadHistories();
+
+  // Chat / Photo answer mode — explicit, never guessed. Stays picked.
+  var COMPOSER_KEY = "unchat-composer-mode";
+  var composerMode = "chat";
+  function loadComposerMode() {
+    try {
+      var s = localStorage.getItem(COMPOSER_KEY);
+      if (s === "photo" || s === "chat") return s;
+    } catch (e) { /* ignore */ }
+    return "chat";
+  }
+  function saveComposerMode(mode) {
+    try { localStorage.setItem(COMPOSER_KEY, mode); } catch (e) { /* ignore */ }
+  }
+  function setComposerMode(mode) {
+    composerMode = mode;
+    if (chatModeBtn) chatModeBtn.classList.toggle("active", mode === "chat");
+    if (photoModeBtn) photoModeBtn.classList.toggle("active", mode === "photo");
+    inputBox.placeholder = mode === "photo"
+      ? "Write your photo prompt..."
+      : MODES[currentMode].placeholder;
+    saveComposerMode(mode);
+  }
 
   function loadHistories() {
     var out = {};
@@ -256,7 +284,9 @@
       b.classList.toggle("active", b.dataset.mode === mode);
     });
     subtitle.textContent = MODES[mode].subtitle;
-    inputBox.placeholder = MODES[mode].placeholder;
+    inputBox.placeholder = composerMode === "photo"
+      ? "Write your photo prompt..."
+      : MODES[mode].placeholder;
     inputLangWrap.style.display = PRO_MODES.indexOf(mode) !== -1 ? "" : "none";
     if (quickActions) quickActions.style.display = mode === "normal" ? "" : "none";
     render();
@@ -265,15 +295,10 @@
   async function sendMessage() {
     var text = inputBox.value.trim();
     if (!text || busy) return;
-    // Smart send: a photo request works from ANY mode — no mode switching.
-    // Auto mode: the best model for this photo picks itself. A manual pick
-    // (UN1–UN4) always wins over Auto.
-    if (isPhotoRequest(text)) {
-      var chosen = imageModelSelect ? imageModelSelect.value : "auto";
-      var autoModel = chosen === "auto" ? pickModelForPrompt(text) : chosen;
-      if (imageModelSelect) imageModelSelect.value = autoModel;
-      saveImageModel(chosen);
-      generateImage(text, autoModel);
+    // PHOTO mode: every prompt becomes a photo — from any tab, no guessing.
+    // CHAT mode: Send always answers with text, never a photo.
+    if (composerMode === "photo") {
+      generateImage(text);
       return;
     }
     inputBox.value = "";
@@ -282,10 +307,12 @@
     setBusy(true);
     showTyping();
     try {
+      // "I wrote in" is Auto — detect the language of THIS message.
+      var wroteIn = inputLanguage === "auto" ? detectInputLanguage(text) : inputLanguage;
       var reply = await postChat({
         mode: currentMode,
         language: language,
-        inputLanguage: inputLanguage,
+        inputLanguage: wroteIn,
         action: "chat",
         messages: histories[currentMode].map(function (m) {
           return { role: m.role, content: m.content };
@@ -353,9 +380,11 @@
     setBusy(true);
     improveBtn.textContent = "Improving...";
     try {
+      var wroteIn = inputLanguage === "auto" ? detectInputLanguage(text) : inputLanguage;
       var improved = await postChat({
         mode: currentMode,
         language: language,
+        inputLanguage: wroteIn,
         action: "improve",
         text: text,
       });
@@ -406,6 +435,9 @@
   document.querySelectorAll(".mode-btn").forEach(function (b) {
     b.addEventListener("click", function () { switchMode(b.dataset.mode); });
   });
+  // Chat / Photo answer mode: two buttons, explicit choice, stays picked.
+  if (chatModeBtn) chatModeBtn.addEventListener("click", function () { setComposerMode("chat"); inputBox.focus(); });
+  if (photoModeBtn) photoModeBtn.addEventListener("click", function () { setComposerMode("photo"); inputBox.focus(); });
   // Normal mode shortcut: tap "Scam Analysis" and a ready case form opens
   // right here in Normal mode — fill in the blanks and send.
   if (scamChip) {
@@ -428,8 +460,12 @@
   }
   sendBtn.addEventListener("click", sendMessage);
   improveBtn.addEventListener("click", improveDraft);
+  // "I wrote in" is Auto by default — the app detects the language itself.
+  if (inputLangSelect) {
+    inputLangSelect.value = "auto";
+    inputLangSelect.addEventListener("change", function () { inputLanguage = inputLangSelect.value; });
+  }
   langSelect.addEventListener("change", function () { language = langSelect.value; });
-  inputLangSelect.addEventListener("change", function () { inputLanguage = inputLangSelect.value; });
   clearBtn.addEventListener("click", function () {
     if (confirm("Clear this chat?")) {
       histories[currentMode] = [];
@@ -448,5 +484,6 @@
     }
   });
 
+  setComposerMode(loadComposerMode());
   switchMode(currentMode);
 })();
