@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=3.3">
+<link rel="stylesheet" href="styles.css?v=3.4">
 </head>
 <body>
 <div class="app">
@@ -94,6 +94,10 @@
         <img id="refPhotoThumb" alt="Reference photo">
         <button id="refPhotoRemove" class="ref-remove" type="button" title="Remove reference photo" aria-label="Remove reference photo">×</button>
       </span>
+      <span id="editPhotoChip" class="ref-chip edit-chip" style="display: none;" title="Editing this photo — type what to change">
+        <img id="editPhotoThumb" alt="Photo being edited">
+        <button id="editPhotoRemove" class="ref-remove" type="button" title="Stop editing this photo" aria-label="Stop editing this photo">×</button>
+      </span>
       <input id="refPhotoInput" type="file" accept="image/*" hidden>
     </div>
     <div class="composer-top">
@@ -127,6 +131,6 @@
     </div>
   </footer>
 </div>
-<script src="app.js?v=3.3"></script>
+<script src="app.js?v=3.4"></script>
 </body>
 </html>

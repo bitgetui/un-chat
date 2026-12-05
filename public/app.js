@@ -113,13 +113,33 @@
   function updateRefPhotoUI() {
     if (refPhotoChip) refPhotoChip.style.display = refPhoto ? "" : "none";
     if (refPhotoThumb && refPhoto) refPhotoThumb.src = refPhoto;
+    if (editPhotoChip) editPhotoChip.style.display = editPhoto ? "" : "none";
+    if (editPhotoThumb && editPhoto) editPhotoThumb.src = editPhoto;
     if (imageModelSelect) {
-      imageModelSelect.disabled = !!refPhoto;
-      imageModelSelect.title = refPhoto
-        ? "Reference photo is set — the photo keeps that face"
-        : "Photo model";
+      var sourceSet = !!refPhoto || !!editPhoto;
+      imageModelSelect.disabled = sourceSet;
+      imageModelSelect.title = editPhoto
+        ? "Editing a photo — the photo keeps its face"
+        : (refPhoto ? "Reference photo is set — the photo keeps that face" : "Photo model");
     }
     if (refPhotoBtn) refPhotoBtn.classList.toggle("has-ref", !!refPhoto);
+  }
+
+  // Editing a generated photo: tap "Edit this photo" under any photo and
+  // type what to change (dress, background, smile...). The photo being
+  // changed wins over the reference face while it is set. After an edit,
+  // the new photo becomes the edit source, so changes build on each other.
+  var editPhoto = null;
+  function setEditPhoto(dataUrl) {
+    editPhoto = dataUrl;
+    updateRefPhotoUI();
+    if (dataUrl) {
+      setComposerMode("photo");
+      inputBox.placeholder = "What to change in this photo? e.g. change the dress to blue";
+      inputBox.focus();
+    } else if (composerMode === "photo") {
+      inputBox.placeholder = "Write your photo prompt...";
+    }
   }
 
   var chatBox = document.getElementById("chatBox");
@@ -140,6 +160,9 @@
   var refPhotoChip = document.getElementById("refPhotoChip");
   var refPhotoThumb = document.getElementById("refPhotoThumb");
   var refPhotoRemove = document.getElementById("refPhotoRemove");
+  var editPhotoChip = document.getElementById("editPhotoChip");
+  var editPhotoThumb = document.getElementById("editPhotoThumb");
+  var editPhotoRemove = document.getElementById("editPhotoRemove");
   var chatModeBtn = document.getElementById("chatModeBtn");
   var photoModeBtn = document.getElementById("photoModeBtn");
   var translateRow = document.getElementById("translateRow");
@@ -230,6 +253,12 @@
         dl.download = "un-chat-photo-" + (m.model || "flux") + ".jpg";
         dl.textContent = "Download photo";
         div.appendChild(dl);
+        var eb = document.createElement("button");
+        eb.className = "img-edit";
+        eb.type = "button";
+        eb.textContent = "Edit this photo";
+        eb.addEventListener("click", function () { setEditPhoto(m.image); });
+        div.appendChild(eb);
         chatBox.appendChild(div);
         return;
       }
@@ -396,9 +425,12 @@
       return;
     }
     if (busy) return;
-    // With a reference photo set, the edit model runs instead — it keeps
-    // the same face. The UN1–UN4 choice does not apply then.
-    var useRef = !!refPhoto;
+    // A photo being edited wins over the reference face — the edit model
+    // changes that photo and keeps its face. The UN1–UN4 choice does not
+    // apply while a source photo is set.
+    var editImage = editPhoto || refPhoto;
+    var isEdit = !!editPhoto;
+    var useRef = !!editImage;
     model = useRef ? "reference" : (model || (imageModelSelect ? imageModelSelect.value : "auto"));
     // Auto resolves to the best model for this prompt before generating.
     if (!useRef && model === "auto") model = pickModelForPrompt(prompt);
@@ -415,12 +447,14 @@
       var res = await fetch("/api/image", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: prompt, model: model, image: refPhoto || undefined }),
+        body: JSON.stringify({ prompt: prompt, model: model, image: editImage || undefined, edit: isEdit || undefined }),
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
       hideTyping();
       addImageMessage(data.image, data.prompt || prompt, model);
+      // An edit builds on its result: the new photo becomes the edit source.
+      if (isEdit) setEditPhoto(data.image);
     } catch (err) {
       hideTyping();
       inputBox.value = prompt;
@@ -528,6 +562,11 @@
   }
   if (refPhotoRemove) {
     refPhotoRemove.addEventListener("click", function () { saveRefPhoto(null); });
+  }
+  // Stop editing the current photo — falls back to the reference face (if
+  // one is set) or to a fresh photo.
+  if (editPhotoRemove) {
+    editPhotoRemove.addEventListener("click", function () { setEditPhoto(null); });
   }
   // The photo model he picks stays picked — restore it on load, save on change.
   if (imageModelSelect) {
