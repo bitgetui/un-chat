@@ -20,17 +20,27 @@ No login. The API key is kept server-side only — it is never sent to the brows
    case. Knows today's date and works out how long ago the incident happened.
    Answers only what is asked — no extra steps, no helpline numbers. There is a
    **Scam Analysis** button in Normal mode — tap it and a ready case form opens
-   right here. Listens to the user, answers freely, and uses the full saved
-   conversation as context.
+   right here. **Photo generation** is in Normal mode too: type a prompt, pick a
+   model (FLUX fast, Dreamshaper, iLustMix, Juggernaut — open uncensored models
+   on Chutes, same API key), tap **Generate photo**. FLUX renders text in images
+   well, so posters, notices, and letters with text work too. Listens to the
+   user, answers freely, and uses the full saved conversation as context.
 
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
 
 How the professional modes work (Lawyer / IT Officer / Wedom Care): the user IS
 the professional. They write a draft in their own language ("I wrote in" —
-English / Hindi / Bangla, default Bangla) and get a short professional reply in
+English / Hindi / Bangla, default Bangla) and get a professional reply in
 the language they choose ("Answer in" — English / Hindi / Bangla, default
 English), written as the professional, ready to send to a victim or client.
+The reply contains ONLY what the user wrote — improved smartly (better wording,
+correct grammar, smooth flow), with only a light professional touch (about 5%
+professional style). A long draft gets a full-length reply; every point is kept
+in the same order, numbers and amounts exactly as written, and the reply always
+finishes completely — never mid-sentence. If a request fails or a reply comes
+back unfinished, the server tries again by itself; if it still fails, the user's
+typed message stays in the box so nothing is lost.
 Normal mode is free chat — ask anything, get a correct, complete
 answer in the language you choose. The model knows today's date (injected by the
 server), so it can check dates, deadlines, and how long ago something happened.
