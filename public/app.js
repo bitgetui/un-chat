@@ -125,6 +125,57 @@
     if (refPhotoBtn) refPhotoBtn.classList.toggle("has-ref", !!refPhoto);
   }
 
+  // Toast: a small message that appears briefly (paste / copy feedback).
+  var toastTimer = null;
+  function showToast(text) {
+    if (!toast) return;
+    toast.textContent = text;
+    toast.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 2500);
+  }
+
+  // Copy a generated photo to the clipboard — then it can be pasted
+  // anywhere, including back into this chat as a reference photo.
+  async function copyPhoto(dataUrl) {
+    try {
+      var res = await fetch(dataUrl);
+      var blob = await res.blob();
+      var item = {};
+      item[blob.type] = blob;
+      await navigator.clipboard.write([new ClipboardItem(item)]);
+      showToast("Photo copied — now paste it anywhere");
+    } catch (e) {
+      showToast("Copy did not work in this browser — use Download instead");
+    }
+  }
+
+  // Paste a copied photo straight into the chat — it becomes the
+  // reference photo, the same as uploading one. Works on a computer with
+  // Ctrl+V; on a phone the browser does not deliver image pastes, so use
+  // the Reference photo button there instead.
+  function handlePaste(e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      if (item && item.type && item.type.indexOf("image/") === 0) {
+        var file = item.getAsFile && item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        var reader = new FileReader();
+        reader.onload = function () {
+          downscalePhoto(reader.result, function (small) {
+            saveRefPhoto(small);
+            showToast("Reference photo pasted");
+          });
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+    }
+    // No image in the paste — let a text paste behave normally.
+  }
+
   // Editing a generated photo: tap "Edit this photo" under any photo and
   // type what to change (dress, background, smile...). The photo being
   // changed wins over the reference face while it is set. After an edit,
@@ -163,6 +214,7 @@
   var editPhotoChip = document.getElementById("editPhotoChip");
   var editPhotoThumb = document.getElementById("editPhotoThumb");
   var editPhotoRemove = document.getElementById("editPhotoRemove");
+  var toast = document.getElementById("toast");
   var chatModeBtn = document.getElementById("chatModeBtn");
   var photoModeBtn = document.getElementById("photoModeBtn");
   var translateRow = document.getElementById("translateRow");
@@ -259,6 +311,12 @@
         eb.textContent = "Edit this photo";
         eb.addEventListener("click", function () { setEditPhoto(m.image); });
         div.appendChild(eb);
+        var cb = document.createElement("button");
+        cb.className = "img-edit";
+        cb.type = "button";
+        cb.textContent = "Copy photo";
+        cb.addEventListener("click", function () { copyPhoto(m.image); });
+        div.appendChild(cb);
         chatBox.appendChild(div);
         return;
       }
@@ -568,6 +626,9 @@
   if (editPhotoRemove) {
     editPhotoRemove.addEventListener("click", function () { setEditPhoto(null); });
   }
+  // Paste a copied photo anywhere on the page — it becomes the reference
+  // photo. Text pastes are left alone.
+  document.addEventListener("paste", handlePaste);
   // The photo model he picks stays picked — restore it on load, save on change.
   if (imageModelSelect) {
     imageModelSelect.value = loadImageModel();

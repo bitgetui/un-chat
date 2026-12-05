@@ -121,6 +121,19 @@ body {
   color: #fff;
 }
 
+/* Toast (paste / copy feedback) */
+.toast {
+  position: fixed; left: 50%; bottom: 96px; transform: translate(-50%, 16px);
+  padding: 9px 16px;
+  background: var(--bubble-user); color: #fff;
+  font-size: 14px; font-weight: 600;
+  border-radius: 999px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 50; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
 /* Reference photo chip */
 .ref-chip {
   display: inline-flex; align-items: center; gap: 4px;
