@@ -26,14 +26,18 @@ No login. The API key is kept server-side only — it is never sent to the brows
    picks the best model for each photo by itself — anime → UN3, photorealistic
    or glamorous → UN4, painting → UN2, anything else → UN1 Fast — and the photo
    caption shows which model was used. A manual pick always wins over Auto, and
-   the choice you pick stays picked, even after reload. **Smart send:** just type
-   what you want and hit Send — a photo request ("ganarat a sexcy photo",
-   "make a photo of...") is detected by itself, the app first works out what
-   kind of photo it is, expands a short request into a detailed prompt, and
-   generates the photo — no mode switching, no Generate tap needed. FLUX
-   renders text in images well, so posters, notices, and letters with text
-   work too. Listens to the user, answers freely, and uses the full saved
-   conversation as context.
+   the choice you pick stays picked, even after reload. **Chat / Photo buttons
+   (v3.2):** two buttons above the keyboard — **Chat** and **Photo**. Tap **Photo**
+   and every prompt you send becomes a photo, in any tab; tap **Chat** and Send
+   always answers with text, never a photo. The choice is explicit — the app
+   never guesses what you want — and it stays picked after reload. **"I wrote
+   in" is Auto (v3.2):** Bangla script, Hindi script, or Romanized Bangla
+   (ami, koro, ganart, chobi...) are detected by themselves, so drafts work in
+   whatever language he writes — no dropdown to fix. In Chat mode, if he asks
+   for a photo, the model tells him in one line to tap the Photo button instead
+   of writing a prompt for him. FLUX renders text in images well, so posters,
+   notices, and letters with text work too. Listens to the user, answers freely,
+   and uses the full saved conversation as context.
 
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
