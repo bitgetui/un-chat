@@ -10,6 +10,8 @@
 // topic, plus scam analysis and photo generation.
 //
 // Two answer modes, chosen by two buttons above the keyboard:
+// Chat (Send answers with text), Photo (Send makes a photo), Voice
+// (Send speaks the text out loud). Explicit, never guessed.
 //   Chat  — Send answers the question (text, never a photo).
 //   Photo — Send generates a photo from ANY prompt, in any tab.
 // The choice is explicit — the app never guesses. It stays picked, even
@@ -266,6 +268,7 @@
   var toast = document.getElementById("toast");
   var chatModeBtn = document.getElementById("chatModeBtn");
   var photoModeBtn = document.getElementById("photoModeBtn");
+  var voiceModeBtn = document.getElementById("voiceModeBtn");
   var translateRow = document.getElementById("translateRow");
 
   var currentMode = "lawyer";
@@ -274,13 +277,13 @@
   var busy = false;
   var histories = loadHistories();
 
-  // Chat / Photo answer mode — explicit, never guessed. Stays picked.
+  // Chat / Photo / Voice answer mode — explicit, never guessed. Stays picked.
   var COMPOSER_KEY = "unchat-composer-mode";
   var composerMode = "chat";
   function loadComposerMode() {
     try {
       var s = localStorage.getItem(COMPOSER_KEY);
-      if (s === "photo" || s === "chat") return s;
+      if (s === "photo" || s === "chat" || s === "voice") return s;
     } catch (e) { /* ignore */ }
     return "chat";
   }
@@ -291,8 +294,11 @@
     composerMode = mode;
     if (chatModeBtn) chatModeBtn.classList.toggle("active", mode === "chat");
     if (photoModeBtn) photoModeBtn.classList.toggle("active", mode === "photo");
+    if (voiceModeBtn) voiceModeBtn.classList.toggle("active", mode === "voice");
     inputBox.placeholder = mode === "photo"
       ? "Write your photo prompt..."
+      : mode === "voice"
+      ? "Write the text to speak..."
       : MODES[currentMode].placeholder;
     saveComposerMode(mode);
   }
@@ -500,6 +506,8 @@
     subtitle.textContent = MODES[mode].subtitle;
     inputBox.placeholder = composerMode === "photo"
       ? "Write your photo prompt..."
+      : composerMode === "voice"
+      ? "Write the text to speak..."
       : MODES[mode].placeholder;
     inputLangWrap.style.display = PRO_MODES.indexOf(mode) !== -1 ? "" : "none";
     if (quickActions) quickActions.style.display = mode === "normal" ? "" : "none";
@@ -510,9 +518,14 @@
     var text = inputBox.value.trim();
     if (!text || busy) return;
     // PHOTO mode: every prompt becomes a photo — from any tab, no guessing.
-    // CHAT mode: Send always answers with text, never a photo.
+    // VOICE mode: every message is spoken out loud — from any tab.
+    // CHAT mode: Send always answers with text, never a photo or voice.
     if (composerMode === "photo") {
       generateImage(text);
+      return;
+    }
+    if (composerMode === "voice") {
+      generateVoice(text);
       return;
     }
     inputBox.value = "";
@@ -612,8 +625,8 @@
   // Real voice: type the text, tap Generate voice — the AudioDojo TTS
   // chute (Kokoro-82M) speaks it in the picked voice. The audio is NOT
   // saved to localStorage (a WAV is ~1 MB) — only a text note is kept.
-  async function generateVoice() {
-    var text = inputBox.value.trim();
+  async function generateVoice(textArg) {
+    var text = textArg ? textArg.trim() : inputBox.value.trim();
     if (!text) {
       inputBox.focus();
       return;
@@ -712,6 +725,7 @@
   // Chat / Photo answer mode: two buttons, explicit choice, stays picked.
   if (chatModeBtn) chatModeBtn.addEventListener("click", function () { setComposerMode("chat"); inputBox.focus(); });
   if (photoModeBtn) photoModeBtn.addEventListener("click", function () { setComposerMode("photo"); inputBox.focus(); });
+  if (voiceModeBtn) voiceModeBtn.addEventListener("click", function () { setComposerMode("voice"); inputBox.focus(); });
   // Normal mode shortcut: tap "Scam Analysis" and a ready case form opens
   // right here in Normal mode — fill in the blanks and send.
   if (scamChip) {
