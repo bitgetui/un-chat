@@ -3,9 +3,10 @@
 //
 // Professional modes (Lawyer / IT Officer / Wedom Care): the user IS the
 // professional. They write a draft in their own language ("I wrote in") and
-// get a SHORT professional reply in the language they choose ("Answer in") —
-// only as much as needed, nothing added, main point never lost.
-// Normal mode is free chat on any topic.
+// get a professional reply in the language they choose ("Answer in") — only
+// a light professional touch (about 5%), 95% their own words same-to-same,
+// every point kept, reply always finished. Normal mode is free chat on any
+// topic, plus scam analysis and photo generation.
 (function () {
   "use strict";
 
@@ -13,7 +14,7 @@
     lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
-    normal: { name: "Normal", subtitle: "Ask anything", placeholder: "Ask anything...", hint: "You are chatting with the Normal expert. Type a message below to start." },
+    normal: { name: "Normal", subtitle: "Ask anything — or generate a photo", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Type a message below to start — or type a photo prompt and tap Generate photo." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
   var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
@@ -29,6 +30,8 @@
   var clearBtn = document.getElementById("clearBtn");
   var quickActions = document.getElementById("quickActions");
   var scamChip = document.getElementById("scamChip");
+  var imageModelSelect = document.getElementById("imageModelSelect");
+  var imageBtn = document.getElementById("imageBtn");
   var translateRow = document.getElementById("translateRow");
 
   var currentMode = "lawyer";
@@ -52,7 +55,13 @@
 
   function saveHistory(mode) {
     try {
-      localStorage.setItem("unchat-history-" + mode, JSON.stringify(histories[mode].slice(-40)));
+      // Photos are NOT saved to localStorage (a photo is ~200 KB of data) —
+      // only a text note is kept, so the chat history stays small.
+      var clean = histories[mode].slice(-40).map(function (m) {
+        if (m.image) return { role: m.role, content: "[Photo: " + (m.prompt || "") + "]", tag: m.tag || null };
+        return m;
+      });
+      localStorage.setItem("unchat-history-" + mode, JSON.stringify(clean));
     } catch (e) { /* storage full or unavailable — chat still works in memory */ }
   }
 
@@ -73,6 +82,20 @@
     msgs.forEach(function (m) {
       var div = document.createElement("div");
       div.className = "msg " + (m.role === "user" ? "user" : "ai");
+      if (m.image) {
+        var img = document.createElement("img");
+        img.src = m.image;
+        img.alt = m.prompt || "Generated photo";
+        div.appendChild(img);
+        var dl = document.createElement("a");
+        dl.className = "img-download";
+        dl.href = m.image;
+        dl.download = "un-chat-photo.jpg";
+        dl.textContent = "Download photo";
+        div.appendChild(dl);
+        chatBox.appendChild(div);
+        return;
+      }
       var html = "";
       if (m.tag) html += '<span class="tag">' + escapeHtml(m.tag) + "</span>";
       html += escapeHtml(m.content);
@@ -125,18 +148,25 @@
     render();
   }
 
+  function addImageMessage(dataUrl, prompt) {
+    histories[currentMode].push({ role: "assistant", content: "[Photo]", image: dataUrl, prompt: prompt || "" });
+    saveHistory(currentMode);
+    render();
+  }
+
   function setBusy(on) {
     busy = on;
     sendBtn.disabled = on;
     improveBtn.disabled = on;
+    if (imageBtn) imageBtn.disabled = on;
     translateRow.querySelectorAll("button").forEach(function (b) { b.disabled = on; });
   }
 
-  function showTyping() {
+  function showTyping(text) {
     var div = document.createElement("div");
     div.className = "msg ai typing";
     div.id = "typingBubble";
-    div.textContent = "Thinking...";
+    div.textContent = text || "Thinking...";
     chatBox.appendChild(div);
     chatBox.scrollTop = chatBox.scrollHeight;
   }
@@ -202,7 +232,44 @@
       addMessage("assistant", reply);
     } catch (err) {
       hideTyping();
-      addMessage("assistant", "Sorry, something went wrong: " + err.message + " Please try again.");
+      // Keep the message in the box so it is not lost — tap Send again.
+      inputBox.value = text;
+      autoResize();
+      addMessage("assistant", "Sorry, something went wrong: " + err.message + " Your message is back in the box — tap Send again.");
+    }
+    setBusy(false);
+    inputBox.focus();
+  }
+
+  async function generateImage() {
+    var prompt = inputBox.value.trim();
+    if (!prompt) {
+      addMessage("assistant", "Write your photo prompt in the box first, then tap Generate photo.");
+      inputBox.focus();
+      return;
+    }
+    if (busy) return;
+    var model = imageModelSelect ? imageModelSelect.value : "flux";
+    inputBox.value = "";
+    autoResize();
+    addMessage("user", "Photo: " + prompt);
+    setBusy(true);
+    showTyping("Generating photo...");
+    try {
+      var res = await fetch("/api/image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: prompt, model: model }),
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      hideTyping();
+      addImageMessage(data.image, prompt);
+    } catch (err) {
+      hideTyping();
+      inputBox.value = prompt;
+      autoResize();
+      addMessage("assistant", "Photo failed: " + err.message + " Your prompt is back in the box — tap Generate photo again.");
     }
     setBusy(false);
     inputBox.focus();
@@ -278,6 +345,10 @@
       autoResize();
       inputBox.focus();
     });
+  }
+  // Normal mode: tap "Generate photo" to turn the typed prompt into a photo.
+  if (imageBtn) {
+    imageBtn.addEventListener("click", generateImage);
   }
   sendBtn.addEventListener("click", sendMessage);
   improveBtn.addEventListener("click", improveDraft);
