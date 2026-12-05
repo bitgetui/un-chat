@@ -1,6 +1,6 @@
 # unishanchat
 
-Chat-only web app with 4 persona modes on the Chutes GLM 5.3 Flash Uncensored API.
+Chat-only web app with 4 persona modes on uncensored Chutes models.
 No login. The API key is kept server-side only — it is never sent to the browser.
 
 ## Modes
@@ -37,7 +37,7 @@ No login. The API key is kept server-side only — it is never sent to the brows
    for a photo, the model tells him in one line to tap the Photo button instead
    of writing a prompt for him. **Reference photo (v3.3):** a "Reference photo"
    button (Normal mode) uploads one photo — his face — which stays saved in the
-   browser; every photo after that is made with the Qwen-Image-Edit-2511 edit
+   browser; every photo after that is made with the image-edit chute
    chute (same Chutes key, `image_b64s` input, 4-step edit, ~8s), which keeps
    the exact same face and identity in the new scene — the photo caption says
    "Made with Reference photo" and the UN1–UN4 model dropdown is disabled while
@@ -64,22 +64,26 @@ No login. The API key is kept server-side only — it is never sent to the brows
    shown as an audio player in the chat with a Download link. Text up to 1000
    characters; audio is NOT saved to localStorage (only a "[Voice: ...]" note).
    **Uncensored chat models (v3.6):** a "Chat model" picker above the
-   keyboard — GLM 5.3 Flash Uncensored (default, fastest + cheapest), DeepSeek
-   V4.1 Flash Uncensored (strongest — best answers), Qwen3.8 27B Uncensored
-   (cheapest input), Inkling 2 Mini Uncensored, Gemma 4 31B Heretic. The pick
-   stays picked after reload and applies to chat, Improve, and Translate.
+   keyboard — five uncensored models, Ishan-named (v3.7) with a quality %.
+   The pick stays picked after reload and applies to chat, Improve, and
+   Translate. (The real model IDs live only in server.js — the app never
+   shows the original model names.)
    **v3.7 (2026-12-05 ~17:35, his order): platform renamed to unishanchat**
    (title + header + package name; the live link stays un-chat.onrender.com —
    the Render service and GitHub repo were NOT renamed, so the link keeps
    working). **Ishan names + quality % on the chat models:** Ishan Pro Max –
-   95% – GLM 5.3 Flash (best, default), Ishan Pro – 85% – DeepSeek V4.1,
-   Ishan 2 – 80% – Qwen3.8 27B (cheapest), Ishan 1 – 70% – Gemma 4 31B
-   Heretic, Ishan Mini – 60% – Inkling 2 Mini. **Correction to the v3.6
-   claim:** DeepSeek is NOT the strongest — the real SWE-bench Verified
-   numbers say GLM 5.3 is the best (92–95%) and DeepSeek V4.1 Flash is second
-   (81–85%). The % for GLM and DeepSeek come from those published SWE-bench
-   scores; Qwen, Gemma and Inkling % are estimates from their size/class, not
+   95% (best, default), Ishan Pro – 85%, Ishan 2 – 80% (cheapest),
+   Ishan 1 – 70%, Ishan Mini – 60%. **Correction to the v3.6
+   claim:** Ishan Pro is NOT the strongest — the real SWE-bench Verified
+   numbers say Ishan Pro Max is the best (92–95%) and Ishan Pro is second
+   (81–85%). The % for the top two come from those published SWE-bench
+   scores; the other three % are estimates from their size/class, not
    measured benchmarks — the picker says so in its tooltip.
+   **v3.9 (2026-12-05 ~17:41, his order): the original model names are
+   gone from the app.** The picker shows only the Ishan name + % — no
+   original names anywhere the user can see (not in the picker, not in the
+   tooltip, not in the README). The real model IDs exist only in server.js,
+   where the API needs them.
    **v3.8 (2026-12-05 ~17:39, his order): Voice is now its own mode, like
    Photo.** A third button — Voice — sits next to Chat and Photo above the
    keyboard. In Voice mode, Send always speaks the text out loud (same
