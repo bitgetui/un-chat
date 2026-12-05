@@ -208,6 +208,10 @@ async function chatWithRetry(system, userMessages, maxTokens) {
 // Chutes image generation (uncensored open models, same API key)
 // ---------------------------------------------------------------------------
 const IMAGE_URL = "https://vonkaiser-imageclassic.chutes.ai/generate";
+// Qwen-Image-Edit-2511 — instruction-based editing with a reference photo.
+// Its release notes promise improved character consistency: edits preserve
+// the identity (face) of the people in the input photo.
+const EDIT_URL = "https://vonkaiser-qwen-image-edit-2511.chutes.ai/generate";
 const IMAGE_MODELS = {
   flux: "FLUX.1-schnell",
   dreamshaper: "Dreamshaper XL",
@@ -258,6 +262,42 @@ async function callImage(prompt, model) {
   }
 }
 
+// Generate a photo from a reference photo: the edit model keeps the same
+// face and identity of the person in the reference, in the new scene.
+async function callEdit(prompt, imageB64) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 180000);
+  try {
+    const res = await fetch(EDIT_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${CHUTES_API_KEY}`,
+      },
+      body: JSON.stringify({
+        prompt,
+        image_b64s: [imageB64],
+        width: 1024,
+        height: 1024,
+        true_cfg_scale: 1,
+        num_inference_steps: 4,
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`Image edit error ${res.status}${text ? ": " + text.slice(0, 200) : ""}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf[0] !== 0xff || buf[1] !== 0xd8) {
+      throw new Error("Image edit returned no photo");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
@@ -301,7 +341,9 @@ function readBody(req) {
     let body = "";
     req.on("data", (chunk) => {
       body += chunk;
-      if (body.length > 200_000) {
+      if (body.length > 2_000_000) {
+        // 2 MB: a reference photo (downscaled JPEG) plus the prompt fits;
+        // chat history (40 messages) fits too.
         reject(new Error("Request too large"));
         req.destroy();
       }
@@ -331,8 +373,16 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Invalid JSON body." });
       }
       const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
-      const model = IMAGE_MODELS[payload.model] ? payload.model : "flux";
       if (!prompt) return sendJson(res, 400, { error: "Write a photo prompt first." });
+      // Reference photo (data URL or raw base64) the user uploaded: with
+      // one, the edit chute keeps the same face; without one, the picked
+      // text-to-image model runs as before.
+      let refImage = typeof payload.image === "string" ? payload.image.trim() : "";
+      refImage = refImage.replace(/^data:image\/[a-z]+;base64,/, "");
+      if (refImage && refImage.length > 5_000_000) {
+        return sendJson(res, 400, { error: "Reference photo is too large." });
+      }
+      const model = refImage ? "reference" : (IMAGE_MODELS[payload.model] ? payload.model : "flux");
       let finalPrompt = prompt.slice(0, 2000);
       if (finalPrompt.split(/\s+/).length < 15) {
         try {
@@ -341,11 +391,14 @@ const server = http.createServer(async (req, res) => {
           /* expansion failed — generate from the original prompt */
         }
       }
+      if (refImage) {
+        finalPrompt = "Keep the exact same face and identity of the person in the reference photo. " + finalPrompt;
+      }
       let buf = null;
       let lastErr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          buf = await callImage(finalPrompt, model);
+          buf = refImage ? await callEdit(finalPrompt, refImage) : await callImage(finalPrompt, model);
           break;
         } catch (e) {
           lastErr = e;
