@@ -121,7 +121,7 @@ Special task — IMPROVE: The user will give you a draft message they want to se
   if (PRO_MODES.includes(mode)) {
     return `${persona.system}
 ${rules}
-Your job in this mode: the user is the ${persona.name} themself. They write you a draft message in ${inputLang}. Turn it into a SHORT professional message in ${lang} — written as the ${persona.name}, in the first person, ready to send to a victim or client. Keep it SHORT: only as much as the draft needs — about the same length as the draft, never much longer. Most important: do NOT add anything the user did not write — no new points, no new questions, no new steps, no extra advice. If the draft is one short line, the reply is one or two short lines. Keep every point from the draft so the main meaning stays fully clear, but say nothing extra. Output ONLY the professional message in ${lang}.`;
+Your job in this mode: the user is the ${persona.name} themself. They write you a draft message in ${inputLang}. Turn it into a professional message in ${lang} — written as the ${persona.name}, in the first person, ready to send to a victim or client. The reply contains ONLY what the user wrote — improved smartly: better wording, correct grammar, smooth flow, polite professional tone. Use only a light professional touch — about 5% professional style. 95% is the user's own words and points, same-to-same as the draft. Length: as long as the draft needs — a long draft gets a full-length reply, never a shortened one. Most important: do NOT add anything the user did not write — no new points, no new questions, no new steps, no extra advice. Keep EVERY point from the draft, in the same order, with all numbers, amounts, and names exactly as the user wrote them. ALWAYS finish the reply completely — never stop in the middle of a sentence. A reply that ends mid-sentence is a failure. Output ONLY the professional message in ${lang}.`;
   }
 
   // Normal and Scam Analyst modes: free chat on any topic. Answer correctly and completely.
@@ -167,6 +167,79 @@ async function callChutes(messages, maxTokens = 3000) {
 // ---------------------------------------------------------------------------
 // HTTP helpers
 // ---------------------------------------------------------------------------
+// A reply is complete when it ends with proper punctuation. A long draft
+// must never come back cut off in the middle of a sentence.
+function looksComplete(reply) {
+  const t = (reply || "").trim();
+  if (t.length < 20) return false;
+  const last = t.replace(/["'”’)\]]+$/, "").slice(-1);
+  return ".!?".includes(last);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Chat with retries: a failed request or a reply that stops mid-sentence is
+// generated again (up to 3 tries) instead of reaching the user broken.
+async function chatWithRetry(system, userMessages, maxTokens) {
+  let reply = "";
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens);
+      if (r && r.trim()) {
+        reply = r;
+        if (looksComplete(r) || attempt === 2) break;
+        continue; // stopped mid-sentence — generate it again
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+    if (attempt < 2) await sleep(1500);
+  }
+  if (!reply) throw lastErr || new Error("Empty reply from model");
+  return reply;
+}
+
+// ---------------------------------------------------------------------------
+// Chutes image generation (uncensored open models, same API key)
+// ---------------------------------------------------------------------------
+const IMAGE_URL = "https://vonkaiser-imageclassic.chutes.ai/generate";
+const IMAGE_MODELS = {
+  flux: "FLUX.1-schnell",
+  dreamshaper: "Dreamshaper XL",
+  ilustmix: "iLustMix",
+  juggernaut: "Juggernaut XL",
+};
+
+async function callImage(prompt, model) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 180000);
+  try {
+    const res = await fetch(IMAGE_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${CHUTES_API_KEY}`,
+      },
+      body: JSON.stringify({ model, prompt, width: 1024, height: 1024 }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`Image model error ${res.status}${text ? ": " + text.slice(0, 200) : ""}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf[0] !== 0xff || buf[1] !== 0xd8) {
+      throw new Error("Image model returned no photo");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
@@ -229,6 +302,37 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, model: MODEL });
     }
 
+    if (req.method === "POST" && req.url.split("?")[0] === "/api/image") {
+      if (!CHUTES_API_KEY) {
+        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
+      }
+      let payload;
+      try {
+        payload = JSON.parse(await readBody(req));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid JSON body." });
+      }
+      const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
+      const model = IMAGE_MODELS[payload.model] ? payload.model : "flux";
+      if (!prompt) return sendJson(res, 400, { error: "Write a photo prompt first." });
+      let buf = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          buf = await callImage(prompt.slice(0, 2000), model);
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (attempt === 0) await sleep(2000);
+        }
+      }
+      if (!buf) throw lastErr || new Error("Photo generation failed");
+      return sendJson(res, 200, {
+        image: "data:image/jpeg;base64," + buf.toString("base64"),
+        model,
+      });
+    }
+
     if (req.method === "POST" && req.url.split("?")[0] === "/api/chat") {
       if (!CHUTES_API_KEY) {
         return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
@@ -272,14 +376,14 @@ const server = http.createServer(async (req, res) => {
         ];
         // For translate, the system prompt must name the TARGET language.
         const system = buildSystemPrompt({ mode, language: targetLanguage, action });
-        const maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 1000 : 3000;
-        const reply = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens);
+        const maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 2000 : 3000;
+        const reply = await chatWithRetry(system, userMessages, maxTokens);
         return sendJson(res, 200, { reply });
       }
 
       const system = buildSystemPrompt({ mode, language, action, inputLanguage });
-      const maxTokens = PRO_MODES.includes(mode) ? 800 : 3000;
-      const reply = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens);
+      const maxTokens = PRO_MODES.includes(mode) ? 2000 : 3000;
+      const reply = await chatWithRetry(system, userMessages, maxTokens);
       return sendJson(res, 200, { reply });
     }
 
