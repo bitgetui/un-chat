@@ -21,19 +21,21 @@
     lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
-    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo to generate", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Chat to ask anything." },
+    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo to generate", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Chat to ask anything. Upload a Reference photo to keep the same face in every photo." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
   var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
 
   // Photo models, named UN1–UN4 on the site. "auto" picks the best model
-  // for each prompt by itself.
+  // for each prompt by itself. "reference" is the edit model — it keeps
+  // the face from the uploaded reference photo.
   var IMAGE_MODELS = {
     auto: "Auto",
     flux: "UN1 – Fast",
     dreamshaper: "UN2 – Art",
     ilustmix: "UN3 – Anime",
     juggernaut: "UN4 – Real",
+    reference: "Reference photo",
   };
   var IMAGE_MODEL_KEY = "unchat-image-model";
 
@@ -70,6 +72,56 @@
     return "flux";
   }
 
+  // Reference photo: the user uploads one photo (their face), it stays
+  // saved in the browser, and every photo generated after that keeps the
+  // same face. Downscaled to 768px so it stays small in storage and fast
+  // to send.
+  var REF_PHOTO_KEY = "unchat-ref-photo";
+  var refPhoto = loadRefPhoto();
+  function loadRefPhoto() {
+    try {
+      var saved = localStorage.getItem(REF_PHOTO_KEY);
+      if (saved && saved.indexOf("data:image/") === 0) return saved;
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+  function saveRefPhoto(dataUrl) {
+    refPhoto = dataUrl;
+    try {
+      if (dataUrl) localStorage.setItem(REF_PHOTO_KEY, dataUrl);
+      else localStorage.removeItem(REF_PHOTO_KEY);
+    } catch (e) { /* storage full — the photo still works this session */ }
+    updateRefPhotoUI();
+  }
+  function downscalePhoto(dataUrl, done) {
+    var img = new Image();
+    img.onload = function () {
+      var max = 768;
+      var w = img.width, h = img.height;
+      if (w > max || h > max) {
+        var s = Math.min(max / w, max / h);
+        w = Math.round(w * s); h = Math.round(h * s);
+      }
+      var c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      done(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = function () { done(dataUrl); };
+    img.src = dataUrl;
+  }
+  function updateRefPhotoUI() {
+    if (refPhotoChip) refPhotoChip.style.display = refPhoto ? "" : "none";
+    if (refPhotoThumb && refPhoto) refPhotoThumb.src = refPhoto;
+    if (imageModelSelect) {
+      imageModelSelect.disabled = !!refPhoto;
+      imageModelSelect.title = refPhoto
+        ? "Reference photo is set — the photo keeps that face"
+        : "Photo model";
+    }
+    if (refPhotoBtn) refPhotoBtn.classList.toggle("has-ref", !!refPhoto);
+  }
+
   var chatBox = document.getElementById("chatBox");
   var inputBox = document.getElementById("inputBox");
   var sendBtn = document.getElementById("sendBtn");
@@ -83,6 +135,11 @@
   var scamChip = document.getElementById("scamChip");
   var imageModelSelect = document.getElementById("imageModelSelect");
   var imageBtn = document.getElementById("imageBtn");
+  var refPhotoBtn = document.getElementById("refPhotoBtn");
+  var refPhotoInput = document.getElementById("refPhotoInput");
+  var refPhotoChip = document.getElementById("refPhotoChip");
+  var refPhotoThumb = document.getElementById("refPhotoThumb");
+  var refPhotoRemove = document.getElementById("refPhotoRemove");
   var chatModeBtn = document.getElementById("chatModeBtn");
   var photoModeBtn = document.getElementById("photoModeBtn");
   var translateRow = document.getElementById("translateRow");
@@ -339,13 +396,16 @@
       return;
     }
     if (busy) return;
-    model = model || (imageModelSelect ? imageModelSelect.value : "auto");
+    // With a reference photo set, the edit model runs instead — it keeps
+    // the same face. The UN1–UN4 choice does not apply then.
+    var useRef = !!refPhoto;
+    model = useRef ? "reference" : (model || (imageModelSelect ? imageModelSelect.value : "auto"));
     // Auto resolves to the best model for this prompt before generating.
-    if (model === "auto") model = pickModelForPrompt(prompt);
-    if (imageModelSelect) imageModelSelect.value = model;
+    if (!useRef && model === "auto") model = pickModelForPrompt(prompt);
+    if (!useRef && imageModelSelect) imageModelSelect.value = model;
     // Keep the saved preference: Auto stays Auto (the dropdown shows the
     // resolved model only for this photo); a manual pick stays picked.
-    if (loadImageModel() !== "auto") saveImageModel(model);
+    if (!useRef && loadImageModel() !== "auto") saveImageModel(model);
     inputBox.value = "";
     autoResize();
     addMessage("user", "Photo: " + prompt);
@@ -355,7 +415,7 @@
       var res = await fetch("/api/image", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: prompt, model: model }),
+        body: JSON.stringify({ prompt: prompt, model: model, image: refPhoto || undefined }),
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
@@ -451,6 +511,24 @@
   if (imageBtn) {
     imageBtn.addEventListener("click", function () { generateImage(); });
   }
+  // Reference photo: upload one photo (your face) — every photo after that
+  // keeps the same face. Tap the thumbnail's × to remove it.
+  if (refPhotoBtn && refPhotoInput) {
+    refPhotoBtn.addEventListener("click", function () { refPhotoInput.click(); });
+    refPhotoInput.addEventListener("change", function () {
+      var file = refPhotoInput.files && refPhotoInput.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        downscalePhoto(reader.result, function (small) { saveRefPhoto(small); });
+      };
+      reader.readAsDataURL(file);
+      refPhotoInput.value = "";
+    });
+  }
+  if (refPhotoRemove) {
+    refPhotoRemove.addEventListener("click", function () { saveRefPhoto(null); });
+  }
   // The photo model he picks stays picked — restore it on load, save on change.
   if (imageModelSelect) {
     imageModelSelect.value = loadImageModel();
@@ -485,5 +563,6 @@
   });
 
   setComposerMode(loadComposerMode());
+  updateRefPhotoUI();
   switchMode(currentMode);
 })();

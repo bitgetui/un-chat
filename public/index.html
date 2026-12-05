@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=3.2">
+<link rel="stylesheet" href="styles.css?v=3.3">
 </head>
 <body>
 <div class="app">
@@ -86,6 +86,15 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.5-3.5L6 23"/></svg>
         <span>Generate photo</span>
       </button>
+      <button id="refPhotoBtn" class="quick-chip" type="button" title="Upload a reference photo — generated photos keep the same face">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span>Reference photo</span>
+      </button>
+      <span id="refPhotoChip" class="ref-chip" style="display: none;">
+        <img id="refPhotoThumb" alt="Reference photo">
+        <button id="refPhotoRemove" class="ref-remove" type="button" title="Remove reference photo" aria-label="Remove reference photo">×</button>
+      </span>
+      <input id="refPhotoInput" type="file" accept="image/*" hidden>
     </div>
     <div class="composer-top">
       <label class="lang-picker" id="inputLangWrap" for="inputLangSelect">
@@ -118,6 +127,6 @@
     </div>
   </footer>
 </div>
-<script src="app.js?v=3.2"></script>
+<script src="app.js?v=3.3"></script>
 </body>
 </html>
