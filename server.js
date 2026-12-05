@@ -1,6 +1,6 @@
-// UN Chat — standalone server.
+// unishanchat — standalone server.
 // Serves the static frontend and proxies chat requests to Chutes
-// (GLM 5.3 Flash Uncensored) with the API key kept server-side only.
+// (uncensored models) with the API key kept server-side only.
 //
 // The key is read ONLY from the CHUTES_API_KEY environment variable.
 // It is never sent to the browser, never logged, and never written to disk.
@@ -30,7 +30,8 @@ function resolveApiKey() {
 const CHUTES_API_KEY = resolveApiKey();
 const CHUTES_URL = "https://llm.chutes.ai/v1/chat/completions";
 // Uncensored chat models — the user picks one in the app. GLM is the
-// default (fastest + cheapest); DeepSeek is the strongest.
+// default (fastest + cheapest) AND the strongest on SWE-bench Verified
+// (92–95%); DeepSeek is second (81–85%).
 const CHAT_MODELS = {
   glm: "dealignai/GLM-5.3-Flash-UNCENSORED-TEE",
   deepseek: "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
@@ -564,6 +565,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`UN Chat running at http://localhost:${PORT}`);
+  console.log(`unishanchat running at http://localhost:${PORT}`);
   if (!CHUTES_API_KEY) console.warn("WARNING: CHUTES_API_KEY is not set — /api/chat will fail.");
 });

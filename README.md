@@ -1,4 +1,4 @@
-# UN Chat
+# unishanchat
 
 Chat-only web app with 4 persona modes on the Chutes GLM 5.3 Flash Uncensored API.
 No login. The API key is kept server-side only — it is never sent to the browser.
@@ -68,6 +68,18 @@ No login. The API key is kept server-side only — it is never sent to the brows
    V4.1 Flash Uncensored (strongest — best answers), Qwen3.8 27B Uncensored
    (cheapest input), Inkling 2 Mini Uncensored, Gemma 4 31B Heretic. The pick
    stays picked after reload and applies to chat, Improve, and Translate.
+   **v3.7 (2026-12-05 ~17:35, his order): platform renamed to unishanchat**
+   (title + header + package name; the live link stays un-chat.onrender.com —
+   the Render service and GitHub repo were NOT renamed, so the link keeps
+   working). **Ishan names + quality % on the chat models:** Ishan Pro Max –
+   95% – GLM 5.3 Flash (best, default), Ishan Pro – 85% – DeepSeek V4.1,
+   Ishan 2 – 80% – Qwen3.8 27B (cheapest), Ishan 1 – 70% – Gemma 4 31B
+   Heretic, Ishan Mini – 60% – Inkling 2 Mini. **Correction to the v3.6
+   claim:** DeepSeek is NOT the strongest — the real SWE-bench Verified
+   numbers say GLM 5.3 is the best (92–95%) and DeepSeek V4.1 Flash is second
+   (81–85%). The % for GLM and DeepSeek come from those published SWE-bench
+   scores; Qwen, Gemma and Inkling % are estimates from their size/class, not
+   measured benchmarks — the picker says so in its tooltip.
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.
