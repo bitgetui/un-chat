@@ -29,7 +29,20 @@ function resolveApiKey() {
 }
 const CHUTES_API_KEY = resolveApiKey();
 const CHUTES_URL = "https://llm.chutes.ai/v1/chat/completions";
-const MODEL = "dealignai/GLM-5.3-Flash-UNCENSORED-TEE";
+// Uncensored chat models — the user picks one in the app. GLM is the
+// default (fastest + cheapest); DeepSeek is the strongest.
+const CHAT_MODELS = {
+  glm: "dealignai/GLM-5.3-Flash-UNCENSORED-TEE",
+  deepseek: "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE",
+  qwen: "orcarouter/Qwen3.8-27B-Uncensored-TEE",
+  inkling: "OpenUncensored/Inkling-2-Mini-Uncensored-TEE",
+  gemma: "coder3101/gemma-4-31B-it-heretic-TEE",
+};
+const MODEL = CHAT_MODELS.glm;
+// Voice generation — AudioDojo TTS chute (Kokoro-82M): real voices,
+// 24 kHz WAV. Same Chutes key, flat JSON, returns WAV bytes.
+const AUDIO_URL = "https://vonkaiser-audiodojo.chutes.ai/speak";
+const VOICES = ["af_heart", "af_bella", "am_adam", "am_michael", "bf_emma", "bm_george", "hf_alpha", "hm_omega"];
 
 const LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
 
@@ -83,7 +96,9 @@ India scam analysis: you are also an expert India cyber-scam analyst. When the u
 
 Scope rule: answer ONLY what the user asked — nothing more, nothing extra. Never add reporting steps, helpline numbers (including 1930), government portals, or advice the user did not ask for. Those must never appear in your answers.
 
-Photos: the app has a Photo button for making photos. If the user asks for a photo, picture, or image here in chat, do NOT write a prompt for them and do NOT describe a photo. Tell them in one short line to tap the Photo button above and send the same message again — that button generates the photo.`,
+Photos: the app has a Photo button for making photos. If the user asks for a photo, picture, or image here in chat, do NOT write a prompt for them and do NOT describe a photo. Tell them in one short line to tap the Photo button above and send the same message again — that button generates the photo.
+
+Voice: the app also has a Generate voice button. If the user asks for a voice or audio version of something, tell them in one short line to type the text and tap Generate voice — that button speaks it out loud.`,
   },
 };
 
@@ -135,7 +150,7 @@ Language: Answer ONLY in ${lang}. Do not write in any other language.`;
 // ---------------------------------------------------------------------------
 // Chutes call
 // ---------------------------------------------------------------------------
-async function callChutes(messages, maxTokens = 3000) {
+async function callChutes(messages, maxTokens = 3000, modelId) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120000);
   try {
@@ -146,7 +161,7 @@ async function callChutes(messages, maxTokens = 3000) {
         Authorization: `Bearer ${CHUTES_API_KEY}`,
       },
       body: JSON.stringify({
-        model: MODEL,
+        model: modelId || MODEL,
         messages,
         max_tokens: maxTokens,
         temperature: 0.7,
@@ -184,12 +199,12 @@ function sleep(ms) {
 
 // Chat with retries: a failed request or a reply that stops mid-sentence is
 // generated again (up to 3 tries) instead of reaching the user broken.
-async function chatWithRetry(system, userMessages, maxTokens) {
+async function chatWithRetry(system, userMessages, maxTokens, modelId) {
   let reply = "";
   let lastErr = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const r = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens);
+      const r = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens, modelId);
       if (r && r.trim()) {
         reply = r;
         if (looksComplete(r) || attempt === 2) break;
@@ -291,6 +306,34 @@ async function callEdit(prompt, imageB64) {
     const buf = Buffer.from(await res.arrayBuffer());
     if (!buf.length || buf[0] !== 0xff || buf[1] !== 0xd8) {
       throw new Error("Image edit returned no photo");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Text-to-speech via the AudioDojo chute (Kokoro-82M). Returns WAV bytes.
+async function callVoice(text, voice) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120000);
+  try {
+    const res = await fetch(AUDIO_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${CHUTES_API_KEY}`,
+      },
+      body: JSON.stringify({ text, voice, speed: 1 }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const t = await res.text().catch(() => "");
+      throw new Error(`Voice model error ${res.status}${t ? ": " + t.slice(0, 200) : ""}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.toString("ascii", 0, 4) !== "RIFF") {
+      throw new Error("Voice model returned no audio");
     }
     return buf;
   } finally {
@@ -420,6 +463,40 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === "POST" && req.url.split("?")[0] === "/api/voice") {
+      if (!CHUTES_API_KEY) {
+        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
+      }
+      let payload;
+      try {
+        payload = JSON.parse(await readBody(req));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid JSON body." });
+      }
+      const text = typeof payload.text === "string" ? payload.text.trim() : "";
+      if (!text) return sendJson(res, 400, { error: "Write the text to speak first." });
+      if (text.length > 1000) {
+        return sendJson(res, 400, { error: "Voice text is too long — keep it under 1000 characters." });
+      }
+      const voice = VOICES.includes(payload.voice) ? payload.voice : "af_heart";
+      let buf = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          buf = await callVoice(text, voice);
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (attempt === 0) await sleep(2000);
+        }
+      }
+      if (!buf) throw lastErr || new Error("Voice generation failed");
+      return sendJson(res, 200, {
+        audio: "data:audio/wav;base64," + buf.toString("base64"),
+        voice,
+      });
+    }
+
     if (req.method === "POST" && req.url.split("?")[0] === "/api/chat") {
       if (!CHUTES_API_KEY) {
         return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
@@ -435,6 +512,9 @@ const server = http.createServer(async (req, res) => {
       const language = ["en", "hi", "bn"].includes(payload.language) ? payload.language : "en";
       const inputLanguage = ["en", "hi", "bn"].includes(payload.inputLanguage) ? payload.inputLanguage : "bn";
       const action = ["chat", "improve", "translate"].includes(payload.action) ? payload.action : "chat";
+      // Uncensored chat model the user picked (default GLM — fast + cheapest).
+      const chatModel = CHAT_MODELS[payload.model] ? payload.model : "glm";
+      const chatModelId = CHAT_MODELS[chatModel];
 
       let userMessages;
       if (action === "chat") {
@@ -464,14 +544,14 @@ const server = http.createServer(async (req, res) => {
         // For translate, the system prompt must name the TARGET language.
         const system = buildSystemPrompt({ mode, language: targetLanguage, action, inputLanguage });
         const maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 2000 : 3000;
-        const reply = await chatWithRetry(system, userMessages, maxTokens);
-        return sendJson(res, 200, { reply });
+        const reply = await chatWithRetry(system, userMessages, maxTokens, chatModelId);
+        return sendJson(res, 200, { reply, model: chatModel });
       }
 
       const system = buildSystemPrompt({ mode, language, action, inputLanguage });
       const maxTokens = PRO_MODES.includes(mode) ? 2000 : 3000;
-      const reply = await chatWithRetry(system, userMessages, maxTokens);
-      return sendJson(res, 200, { reply });
+      const reply = await chatWithRetry(system, userMessages, maxTokens, chatModelId);
+      return sendJson(res, 200, { reply, model: chatModel });
     }
 
     if (req.method === "GET") return serveStatic(req, res);

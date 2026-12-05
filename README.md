@@ -51,9 +51,26 @@ No login. The API key is kept server-side only — it is never sent to the brows
    another app, or a generated photo's "Copy photo" button — and paste it
    straight into the chat with Ctrl+V; it becomes the reference photo, the same
    as uploading one. On a phone the browser does not deliver image pastes, so
-   use the Reference photo button there. FLUX renders text in images well, so
-   posters, notices, and letters with text work too. Listens to the user,
-   answers freely, and uses the full saved conversation as context.
+   use the Reference photo button there. **Auto fix (v3.6):** the photo dropdown
+   used to flip to the model that just ran (e.g. UN4 – Real) after one Auto
+   photo — and then every photo after that ran Real until the page was reloaded.
+   Now the dropdown keeps showing the user's own choice ("Auto"), and the
+   photo's caption below it says which model actually ran. "Hot" now counts
+   as a glamorous-photo hint, so Auto picks UN4 – Real for hot photos.
+   **Real voice (v3.6):** a "Generate voice" button + voice picker (Normal
+   mode) — type the text, pick a voice (Heart/Bella/Adam/Michael US,
+   Emma/George UK, Alpha/Omega Hindi), tap Generate voice; the AudioDojo TTS
+   chute (Kokoro-82M, same Chutes key) speaks it out loud as a real voice,
+   shown as an audio player in the chat with a Download link. Text up to 1000
+   characters; audio is NOT saved to localStorage (only a "[Voice: ...]" note).
+   **Uncensored chat models (v3.6):** a "Chat model" picker above the
+   keyboard — GLM 5.3 Flash Uncensored (default, fastest + cheapest), DeepSeek
+   V4.1 Flash Uncensored (strongest — best answers), Qwen3.8 27B Uncensored
+   (cheapest input), Inkling 2 Mini Uncensored, Gemma 4 31B Heretic. The pick
+   stays picked after reload and applies to chat, Improve, and Translate.
+   FLUX renders text in images well, so posters, notices, and letters with text work
+   too. Listens to the user, answers freely, and uses the full saved conversation
+   as context.
 
 Each mode fully becomes the persona (first person) and keeps its own conversation
 history (stored in the browser's localStorage, per mode).
