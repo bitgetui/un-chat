@@ -1,4 +1,4 @@
-// UN Chat — frontend. No login. API key stays on the server; the browser
+// unishanchat — frontend. No login. API key stays on the server; the browser
 // only talks to this app's own /api/chat endpoint.
 //
 // Professional modes (Lawyer / IT Officer / Wedom Care): the user IS the
@@ -72,14 +72,16 @@
     return "flux";
   }
 
-  // Uncensored chat models — the user picks one; GLM is the default
-  // (fastest + cheapest), DeepSeek is the strongest.
+  // Uncensored chat models, named Ishan 1–Pro Max with a quality score (%).
+  // GLM is the default AND the best: SWE-bench Verified 92–95%. DeepSeek
+  // is second (SWE-bench Verified 81–85%). Qwen, Gemma and Inkling scores
+  // are estimates from their size/class — no published SWE-bench for them.
   var CHAT_MODELS = {
-    glm: "GLM 5.3 Flash – fast",
-    deepseek: "DeepSeek V4.1 – best",
-    qwen: "Qwen3.8 27B – cheapest",
-    inkling: "Inkling 2 Mini",
-    gemma: "Gemma 4 31B Heretic",
+    glm: "Ishan Pro Max – 95% – GLM 5.3 Flash",
+    deepseek: "Ishan Pro – 85% – DeepSeek V4.1",
+    qwen: "Ishan 2 – 80% – Qwen3.8 27B",
+    gemma: "Ishan 1 – 70% – Gemma 4 31B Heretic",
+    inkling: "Ishan Mini – 60% – Inkling 2 Mini",
   };
   var CHAT_MODEL_KEY = "unchat-chat-model";
   function loadChatModel() {
