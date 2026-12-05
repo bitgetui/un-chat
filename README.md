@@ -123,6 +123,14 @@ No login. The API key is kept server-side only — it is never sent to the brows
    with Qwen3-TTS on the same AudioDojo chute, same key, same price —
    verified live before building (clone of a test clip returned a real
    WAV in ~7s). No recording → picking My voice says so plainly.
+   **v4.4 (2026-12-05 ~18:46, his bug report from his PC): the 10% zoom
+   is REMOVED.** On his PC the zoom made the buttons look wrong and the
+   text sit too close together, and a generated photo (1024×1024, full
+   column width) was taller than the screen, so it could not be seen in
+   full. Fixes: no site zoom at all (normal size again); a generated
+   photo is capped at 55% of the screen height so the whole photo is
+   visible at once with Send below it; the header + group tabs +
+   sub-tabs are more compact so the chat gets more room.
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.
