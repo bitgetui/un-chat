@@ -131,6 +131,14 @@ No login. The API key is kept server-side only — it is never sent to the brows
    photo is capped at 55% of the screen height so the whole photo is
    visible at once with Send below it; the header + group tabs +
    sub-tabs are more compact so the chat gets more room.
+   **v4.5 (2026-12-05 ~18:52, his follow-up: still too big, make
+   everything small): full compact pass, no zoom.** The v4.4 trim was
+   not enough — now everything is smaller: header logo 30px + title
+   17px, the Professional/Normal/Voice tabs are one short row (icon
+   beside the label, not stacked), sub-tabs + Chat/Photo toggle +
+   dropdowns + chips + message text (14px) + input + Send button
+   (38px) all shrunk, gaps tightened everywhere. Same layout, same
+   features — just a denser, smaller UI. Photo cap (55dvh) unchanged.
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.
