@@ -19,8 +19,10 @@
   var PRO_MODES = ["lawyer", "officer", "care"];
   var LANG_NAMES = { en: "English", hi: "Hindi", bn: "Bangla" };
 
-  // Photo models, named UN1–UN4 on the site.
+  // Photo models, named UN1–UN4 on the site. "auto" picks the best model
+  // for each prompt by itself.
   var IMAGE_MODELS = {
+    auto: "Auto",
     flux: "UN1 – Fast",
     dreamshaper: "UN2 – Art",
     ilustmix: "UN3 – Anime",
@@ -33,7 +35,7 @@
       var saved = localStorage.getItem(IMAGE_MODEL_KEY);
       if (saved && IMAGE_MODELS[saved]) return saved;
     } catch (e) { /* ignore */ }
-    return "flux";
+    return "auto"; // Auto is the default — best model per photo, by itself
   }
 
   function saveImageModel(model) {
@@ -56,12 +58,13 @@
   }
 
   // First understand what KIND of photo it is, then pick the model for it.
+  // No type hint in the prompt → UN1 (fast, general).
   function pickModelForPrompt(text) {
     var t = text.toLowerCase();
     if (/(anime|cartoon|manga|illustration|illustrated|chibi|ghibli|comic)/.test(t)) return "ilustmix";
     if (/(photoreal|realistic|real photo|photograph|dslr|cinematic|sexy|sexcy|glamorous|glamour|fashion|bikini|lingerie)/.test(t)) return "juggernaut";
     if (/(painting|oil paint|watercolor|fantasy art|digital art|concept art|artwork)/.test(t)) return "dreamshaper";
-    return loadImageModel(); // no type hint — keep the model he picked
+    return "flux";
   }
 
   var chatBox = document.getElementById("chatBox");
@@ -263,12 +266,13 @@
     var text = inputBox.value.trim();
     if (!text || busy) return;
     // Smart send: a photo request works from ANY mode — no mode switching.
-    // The app first understands what kind of photo it is, picks the model
-    // for it, and generates it. Everything else goes to the current mode.
+    // Auto mode: the best model for this photo picks itself. A manual pick
+    // (UN1–UN4) always wins over Auto.
     if (isPhotoRequest(text)) {
-      var autoModel = pickModelForPrompt(text);
+      var chosen = imageModelSelect ? imageModelSelect.value : "auto";
+      var autoModel = chosen === "auto" ? pickModelForPrompt(text) : chosen;
       if (imageModelSelect) imageModelSelect.value = autoModel;
-      saveImageModel(autoModel);
+      saveImageModel(chosen);
       generateImage(text, autoModel);
       return;
     }
@@ -308,9 +312,13 @@
       return;
     }
     if (busy) return;
-    model = model || (imageModelSelect ? imageModelSelect.value : "flux");
+    model = model || (imageModelSelect ? imageModelSelect.value : "auto");
+    // Auto resolves to the best model for this prompt before generating.
+    if (model === "auto") model = pickModelForPrompt(prompt);
     if (imageModelSelect) imageModelSelect.value = model;
-    saveImageModel(model); // the choice stays selected — even after reload
+    // Keep the saved preference: Auto stays Auto (the dropdown shows the
+    // resolved model only for this photo); a manual pick stays picked.
+    if (loadImageModel() !== "auto") saveImageModel(model);
     inputBox.value = "";
     autoResize();
     addMessage("user", "Photo: " + prompt);
