@@ -403,7 +403,9 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   try {
     if (req.method === "GET" && req.url.split("?")[0] === "/api/health") {
-      return sendJson(res, 200, { ok: true, model: MODEL });
+      // The health check names the default model by its Ishan name only —
+      // the original model names are never shown anywhere.
+      return sendJson(res, 200, { ok: true, model: "Ishan Pro Max" });
     }
 
     if (req.method === "POST" && req.url.split("?")[0] === "/api/image") {
