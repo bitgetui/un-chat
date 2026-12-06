@@ -918,6 +918,27 @@
     inputBox.focus();
   }
 
+  // fetch() with a hard timeout — the UI must never wait forever on a
+  // stalled request (v4.7.1: a live Poster call hung with no error
+  // because the client fetch had no timeout of its own). On timeout it
+  // throws a plain-language error the caller shows in chat.
+  async function fetchWithTimeout(url, options, timeoutMs, timeoutMessage) {
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, timeoutMs);
+    try {
+      var opts = options || {};
+      opts.signal = controller.signal;
+      return await fetch(url, opts);
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        throw new Error(timeoutMessage || "The request took too long to respond.");
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // Ultra Poster (v4.7): the image model NEVER draws text — that is
   // what garbled it in v4.6 ("COMMON ONLINE SCAMS" -> "phn e_a dNLINE
   // SCAMS"). The server parses the typed text into fields and returns a
@@ -943,32 +964,43 @@
     setBusy(true);
     showTyping("Making your poster...");
     try {
-      var res = await fetch("/api/poster", {
+      // v4.7.1: 200s client cap — above the server's worst case
+      // (~180s: 60s parse + 120s image), so a stalled connection can
+      // never leave the UI stuck busy with no message.
+      var res = await fetchWithTimeout("/api/poster", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: text, image: baseImage || undefined }),
-      });
+      }, 200000, "The poster service took too long to respond.");
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
       hideTyping();
-      addPosterMessage(data.fields, data.background, text);
+      addPosterMessage(data.fields, data.background, text, data.backgroundSource);
       // The poster now has its own editor — the edit source is done.
       if (isEdit) setEditPhoto(null);
     } catch (err) {
-      hideTyping();
-      inputBox.value = text;
-      autoResize();
-      addMessage("assistant", "Poster failed: " + err.message + " Your text is back in the box — tap Send again.");
+      // Every step guarded: showing the error must never itself throw
+      // and strand the UI busy — that is the v4.7.1 live bug.
+      try { hideTyping(); } catch (e) {}
+      try {
+        inputBox.value = text;
+        autoResize();
+      } catch (e) {}
+      try {
+        addMessage("assistant", "Poster failed: " + err.message + " Your text is back in the box — tap Send again.");
+      } catch (e) {}
+    } finally {
+      // The UI ALWAYS recovers: Send re-enabled, input focused.
+      setBusy(false);
+      try { inputBox.focus(); } catch (e) {}
     }
-    setBusy(false);
-    inputBox.focus();
   }
 
-  function addPosterMessage(fields, background, prompt) {
+  function addPosterMessage(fields, background, prompt, backgroundSource) {
     histories[currentMode].push({
       role: "assistant",
       content: "[Poster]",
-      poster: { fields: fields, background: background || null, style: "alert" },
+      poster: { fields: fields, background: background || null, backgroundSource: backgroundSource || "flux", style: "alert" },
       prompt: prompt || "",
       kind: "poster",
     });
@@ -1036,23 +1068,27 @@
     setBusy(true);
     showTyping("Making a new background...");
     try {
-      var res = await fetch("/api/poster", {
+      var res = await fetchWithTimeout("/api/poster", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: m.prompt }),
-      });
+      }, 200000, "The poster service took too long to respond.");
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
       hideTyping();
       m.poster.background = data.background;
+      m.poster.backgroundSource = data.backgroundSource || "flux";
       m._bgImg = null;
       render();
-      showToast("New background ready");
+      showToast(data.backgroundSource === "gradient" ? "Photo service was slow — gradient background used" : "New background ready");
     } catch (err) {
-      hideTyping();
-      addMessage("assistant", "Background failed: " + err.message + " Tap New background again to retry.");
+      try { hideTyping(); } catch (e) {}
+      try {
+        addMessage("assistant", "Background failed: " + err.message + " Tap New background again to retry.");
+      } catch (e) {}
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   // Render one Ultra poster message: a live canvas preview + an editor
@@ -1068,7 +1104,10 @@
     div.appendChild(canvas);
     var cap = document.createElement("span");
     cap.className = "img-model";
-    cap.textContent = "Made with Poster (Ultra) — text is exact, edit it below";
+    // v4.7.1: say so when the background is a gradient fallback, so the
+    // user knows why there is no photo — and that New background retries it.
+    cap.textContent = "Made with Poster (Ultra) — text is exact, edit it below" +
+      (p.backgroundSource === "gradient" ? " (gradient background — the photo service was slow; tap New background to retry)" : "");
     div.appendChild(cap);
 
     var bgImg = m._bgImg || null;
