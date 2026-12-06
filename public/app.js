@@ -25,7 +25,7 @@
     lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
-    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo or Poster to create", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, Poster to make a Facebook ad poster, or Chat to ask anything. Upload a Reference photo to keep the same face in every photo." },
+    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo or Poster to create", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, Poster to make a Facebook ad poster with exact text — type it, edit it, download it — or Chat to ask anything. Upload a Reference photo to keep the same face in every photo." },
     voice: { name: "Voice", subtitle: "Write the text — I'll speak it out loud", placeholder: "Write the text to speak...", hint: "Write any text and tap Send — I'll speak it in the voice you pick below." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
@@ -607,6 +607,7 @@
       // Photos are NOT saved to localStorage (a photo is ~200 KB of data) —
       // only a text note is kept, so the chat history stays small.
       var clean = histories[mode].slice(-40).map(function (m) {
+        if (m.poster) return { role: m.role, content: "[Poster: " + (m.prompt || "") + "]", tag: m.tag || null };
         if (m.image) return { role: m.role, content: "[" + (m.kind === "poster" ? "Poster" : "Photo") + ": " + (m.prompt || "") + "]", tag: m.tag || null };
         if (m.audio) return { role: m.role, content: "[Voice: " + (m.prompt || "") + "]", tag: m.tag || null };
         return m;
@@ -632,6 +633,11 @@
     msgs.forEach(function (m) {
       var div = document.createElement("div");
       div.className = "msg " + (m.role === "user" ? "user" : "ai");
+      if (m.poster) {
+        renderPosterMessage(m, div);
+        chatBox.appendChild(div);
+        return;
+      }
       if (m.image) {
         var img = document.createElement("img");
         img.src = m.image;
@@ -912,12 +918,13 @@
     inputBox.focus();
   }
 
-  // Ad Poster (v4.6): turn the typed text into a Facebook ad poster,
-  // Canva style. The AI decides layout, font, colors and placement — the
-  // words on the poster stay exactly as the user wrote them. With a base
-  // photo (reference photo, or a photo being edited) the poster is built
-  // on that photo; without one it is drawn from scratch. The poster text
-  // comes ONLY from what the user typed — nothing is ever added to it.
+  // Ultra Poster (v4.7): the image model NEVER draws text — that is
+  // what garbled it in v4.6 ("COMMON ONLINE SCAMS" -> "phn e_a dNLINE
+  // SCAMS"). The server parses the typed text into fields and returns a
+  // background photo only; the browser draws the text on top with Canvas
+  // (public/poster.js), so the spelling is always exactly what the user
+  // typed, Hindi or English. Text edits after that are free — the canvas
+  // redraws instantly, no API calls.
   async function generatePoster(text) {
     text = (text || inputBox.value.trim());
     if (!text) {
@@ -926,8 +933,8 @@
       return;
     }
     if (busy) return;
-    // A photo being edited wins over the reference face — the poster is
-    // built on that photo and keeps its subject.
+    // A photo being edited wins over the reference face — it becomes
+    // the poster background, used as-is.
     var baseImage = editPhoto || refPhoto;
     var isEdit = !!editPhoto;
     inputBox.value = "";
@@ -939,15 +946,14 @@
       var res = await fetch("/api/poster", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text, image: baseImage || undefined, edit: isEdit || undefined }),
+        body: JSON.stringify({ text: text, image: baseImage || undefined }),
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
       hideTyping();
-      addImageMessage(data.image, text, "poster", "poster");
-      // A poster edit builds on its result: the new poster becomes the
-      // edit source, so changes build on each other.
-      if (isEdit) setEditPhoto(data.image, "poster");
+      addPosterMessage(data.fields, data.background, text);
+      // The poster now has its own editor — the edit source is done.
+      if (isEdit) setEditPhoto(null);
     } catch (err) {
       hideTyping();
       inputBox.value = text;
@@ -956,6 +962,219 @@
     }
     setBusy(false);
     inputBox.focus();
+  }
+
+  function addPosterMessage(fields, background, prompt) {
+    histories[currentMode].push({
+      role: "assistant",
+      content: "[Poster]",
+      poster: { fields: fields, background: background || null, style: "alert" },
+      prompt: prompt || "",
+      kind: "poster",
+    });
+    saveHistory(currentMode);
+    render();
+  }
+
+  // Copy a canvas poster (PNG) to the clipboard.
+  async function copyCanvasPhoto(canvas) {
+    try {
+      var blob = await new Promise(function (res) {
+        canvas.toBlob(function (b) { res(b); }, "image/png");
+      });
+      if (!blob) throw new Error("no image");
+      var item = {};
+      item["image/png"] = blob;
+      await navigator.clipboard.write([new ClipboardItem(item)]);
+      showToast("Poster copied — now paste it anywhere");
+    } catch (e) {
+      showToast("Copy did not work in this browser — use Download instead");
+    }
+  }
+
+  // Poster fields joined back into plain text — for the Title button,
+  // which writes a caption from what the poster says.
+  function posterTextForTitle(p) {
+    var parts = [];
+    if (p.fields.headline) parts.push(p.fields.headline);
+    (p.fields.list || []).forEach(function (s) { parts.push(s); });
+    if (p.fields.cta) parts.push(p.fields.cta);
+    if (p.fields.bottom) parts.push(p.fields.bottom);
+    return parts.join("\n");
+  }
+
+  // Translate a poster's text to Hindi (Devanagari) or English, via the
+  // server — the chat model translates text exactly, and the Canvas
+  // draws the result exactly.
+  async function translatePoster(m, target, btn) {
+    if (busy) return;
+    var oldText = btn.textContent;
+    btn.textContent = "Translating...";
+    btn.disabled = true;
+    try {
+      var res = await fetch("/api/translate-poster", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: m.poster.fields, target: target }),
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      m.poster.fields = data.fields;
+      render();
+      showToast(target === "hi" ? "Translated to Hindi" : "Translated to English");
+    } catch (err) {
+      btn.textContent = oldText;
+      btn.disabled = false;
+      addMessage("assistant", "Translation failed: " + err.message + " Tap again to retry.");
+    }
+  }
+
+  // New background for a poster — same text, fresh FLUX background.
+  // The edited text fields are kept; only the photo changes.
+  async function regeneratePosterBackground(m) {
+    if (busy) return;
+    setBusy(true);
+    showTyping("Making a new background...");
+    try {
+      var res = await fetch("/api/poster", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: m.prompt }),
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      hideTyping();
+      m.poster.background = data.background;
+      m._bgImg = null;
+      render();
+      showToast("New background ready");
+    } catch (err) {
+      hideTyping();
+      addMessage("assistant", "Background failed: " + err.message + " Tap New background again to retry.");
+    }
+    setBusy(false);
+  }
+
+  // Render one Ultra poster message: a live canvas preview + an editor
+  // (headline / list / CTA / bottom line, style presets, Hindi/English
+  // translate) + Download / Copy / New background / Title. Every field
+  // edit redraws the canvas instantly — free, no API calls.
+  function renderPosterMessage(m, div) {
+    var p = m.poster;
+    var canvas = document.createElement("canvas");
+    canvas.className = "poster-canvas";
+    canvas.width = 1080;
+    canvas.height = 1080;
+    div.appendChild(canvas);
+    var cap = document.createElement("span");
+    cap.className = "img-model";
+    cap.textContent = "Made with Poster (Ultra) — text is exact, edit it below";
+    div.appendChild(cap);
+
+    var bgImg = m._bgImg || null;
+    function draw() {
+      if (!window.PosterUltra) return;
+      window.PosterUltra.drawPoster(canvas, bgImg, p.fields, p.style);
+    }
+    function loadBg() {
+      if (!p.background) { draw(); return; }
+      if (bgImg && bgImg.src === p.background) { draw(); return; }
+      var img = new Image();
+      img.onload = function () { m._bgImg = img; bgImg = img; draw(); };
+      img.onerror = function () { bgImg = null; draw(); };
+      img.src = p.background;
+    }
+    if (window.PosterUltra) {
+      window.PosterUltra.ensurePosterFonts().then(function () { draw(); });
+    }
+    loadBg();
+
+    var ed = document.createElement("div");
+    ed.className = "poster-editor";
+    function field(labelText, value, multiline, onInput) {
+      var lab = document.createElement("label");
+      lab.textContent = labelText;
+      ed.appendChild(lab);
+      var input = multiline ? document.createElement("textarea") : document.createElement("input");
+      input.type = multiline ? undefined : "text";
+      input.value = value || "";
+      if (multiline) input.rows = 4;
+      input.addEventListener("input", function () { onInput(input.value); draw(); });
+      ed.appendChild(input);
+      return input;
+    }
+    field("Headline", p.fields.headline, false, function (v) { p.fields.headline = v; });
+    field("List — one point per line", (p.fields.list || []).join("\n"), true, function (v) {
+      p.fields.list = v.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    });
+    field("Call to action", p.fields.cta, false, function (v) { p.fields.cta = v; });
+    field("Bottom line", p.fields.bottom, false, function (v) { p.fields.bottom = v; });
+
+    var styleRow = document.createElement("div");
+    styleRow.className = "poster-row";
+    [["alert", "Alert"], ["sale", "Sale"], ["clean", "Clean"]].forEach(function (pair) {
+      var b = document.createElement("button");
+      b.className = "poster-mini-btn" + (p.style === pair[0] ? " active" : "");
+      b.type = "button";
+      b.textContent = pair[1];
+      b.addEventListener("click", function () {
+        p.style = pair[0];
+        styleRow.querySelectorAll(".poster-mini-btn").forEach(function (x) { x.classList.remove("active"); });
+        b.classList.add("active");
+        draw();
+      });
+      styleRow.appendChild(b);
+    });
+    ed.appendChild(styleRow);
+
+    var langRow = document.createElement("div");
+    langRow.className = "poster-row";
+    [["hi", "हिन्दी में — Translate to Hindi"], ["en", "English — Translate to English"]].forEach(function (pair) {
+      var b = document.createElement("button");
+      b.className = "poster-mini-btn";
+      b.type = "button";
+      b.textContent = pair[1];
+      b.addEventListener("click", function () { translatePoster(m, pair[0], b); });
+      langRow.appendChild(b);
+    });
+    ed.appendChild(langRow);
+    div.appendChild(ed);
+
+    var dl = document.createElement("a");
+    dl.className = "img-download";
+    dl.href = "#";
+    dl.textContent = "Download poster";
+    dl.addEventListener("click", function (e) {
+      e.preventDefault();
+      canvas.toBlob(function (blob) {
+        if (!blob) { showToast("Download did not work — try again"); return; }
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = "un-chat-poster.png";
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+      }, "image/png");
+    });
+    div.appendChild(dl);
+    var cb = document.createElement("button");
+    cb.className = "img-edit";
+    cb.type = "button";
+    cb.textContent = "Copy photo";
+    cb.addEventListener("click", function () { copyCanvasPhoto(canvas); });
+    div.appendChild(cb);
+    var nb = document.createElement("button");
+    nb.className = "img-edit";
+    nb.type = "button";
+    nb.textContent = "New background";
+    nb.addEventListener("click", function () { regeneratePosterBackground(m); });
+    div.appendChild(nb);
+    var tb = document.createElement("button");
+    tb.className = "img-edit";
+    tb.type = "button";
+    tb.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg><span>Title</span>';
+    tb.addEventListener("click", function () { generateTitle(posterTextForTitle(p), "poster"); });
+    div.appendChild(tb);
   }
 
   // Title (v4.6): one short, catchy caption for a generated photo or
