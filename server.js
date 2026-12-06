@@ -318,57 +318,150 @@ async function callEdit(prompt, imageB64) {
 }
 
 // ---------------------------------------------------------------------------
-// Ad Poster (v4.6) — Canva-style Facebook ad poster maker.
+// Ad Poster ULTRA (v4.7) — Canva-style Facebook ad poster maker.
+//
+// WHY v4.7 exists: v4.6 asked the IMAGE model to draw the poster text,
+// and the edit model garbled it ("COMMON ONLINE SCAMS" -> "phn e_a
+// dNLINE SCAMS", "Job & Loan Scams" -> "Job & I smood kor", "Contact us
+// here" -> "Von aulo smood kv"). Image models cannot spell reliably —
+// no prompt fixes that. So v4.7 NEVER lets an image model draw text:
+//   1. The chat model (text — reliable) parses the user's words into
+//      structured fields: headline, list, CTA, bottom line.
+//   2. The image model only makes the BACKGROUND photo, with an explicit
+//      "no text, no words, no letters" instruction. With a base photo
+//      the photo is used as-is — no image-model call at all.
+//   3. The browser draws the text on top with HTML Canvas — pixel
+//      perfect, exact spelling, Hindi + English, in public/poster.js.
+//   Every text fix after that is free (client-side, zero API calls).
 //
 // HARD RULE: the poster text comes ONLY from what the user typed. The
 // server never adds, and never mentions, any helpline number, government
 // portal, or cyber-crime reporting step. This extends the Normal-mode
 // no-helpline rule to Poster mode explicitly.
 // ---------------------------------------------------------------------------
-// Build the poster instruction from the user's own text only. The AI
-// decides layout, font, size, colors and placement — like a Canva
-// designer — while the words on the poster stay exactly as the user wrote
-// them, with correct spelling.
-function buildPosterPrompt(text, hasBasePhoto) {
-  const quoted = '"' + text + '"';
-  // Proven ad layout (from his reference poster): bold headline banner
-  // across the top, the main message in a clean white box, a bright CTA
-  // button, and a contact strip along the bottom. The spelling rule is
-  // explicit because the old flow garbled words ("Contact jai now").
-  const layout =
-    "Use a clean ad layout: a bold headline banner across the top, the main message in a clean white box, a bright CTA button, and a contact strip along the bottom. " +
-    "If the text asks people to contact via Messenger, add a small Messenger chat-bubble icon beside the contact line. " +
-    "Double-check every word is spelled exactly as written — do not garble, merge, or invent words.";
-  if (hasBasePhoto) {
-    return (
-      "Turn this photo into a professional Facebook ad poster. " +
-      "Add the following text EXACTLY as written, with correct spelling: " + quoted + ". " +
-      "You decide the layout, font, size, colors and placement — make it clean, " +
-      "readable, high-contrast, like a professional Canva ad. " +
-      "Keep the original photo subject unchanged. " +
-      layout
-    );
+// Parse the user's free poster text into structured fields. One short
+// chat-model call; the model only moves the user's own words into
+// slots — it must not add, invent, translate, or "improve" anything.
+async function parsePosterText(text, modelId) {
+  const system =
+    "You split a Facebook ad poster's text into parts. Reply with ONLY a JSON object, no other text, no markdown: " +
+    "{\"headline\": \"...\", \"list\": [\"...\", \"...\"], \"cta\": \"...\", \"bottom\": \"...\", \"background\": \"...\"}. " +
+    "Rules: use the user's EXACT words, with the exact spelling they wrote — never reword, never add words, never invent a phone number, price, or contact. " +
+    "headline = the main attention line (usually the first line). list = the bullet points, one string per point, in order. " +
+    "cta = the short call-to-action (e.g. 'Contact us here'), or empty string if there is none. " +
+    "bottom = the closing contact line (usually the last line), or empty string if there is none. " +
+    "background = a short English description of a background PHOTO for this poster (a scene, e.g. 'busy office call centre, staff at computers with headsets'), with NO text in it. " +
+    "Keep the language the user wrote — do not translate. " +
+    "Never add any emergency support number, government portal, or cyber-crime reporting website. " +
+    "Answer immediately with the JSON only — do not think step by step, do not explain anything.";
+  const reply = await callChutes(
+    [
+      { role: "system", content: system },
+      { role: "user", content: text.slice(0, 2000) },
+    ],
+    2000,
+    modelId
+  );
+  const m = (reply || "").match(/\{[\s\S]*\}/);
+  if (!m) throw new Error("Could not read the poster text");
+  let parsed;
+  try {
+    parsed = JSON.parse(m[0]);
+  } catch {
+    throw new Error("Could not read the poster text");
   }
+  const clean = (v) => (typeof v === "string" ? v.trim() : "");
+  const fields = {
+    headline: clean(parsed.headline),
+    list: Array.isArray(parsed.list) ? parsed.list.map(clean).filter(Boolean).slice(0, 12) : [],
+    cta: clean(parsed.cta),
+    bottom: clean(parsed.bottom),
+  };
+  const background = clean(parsed.background);
+  if (!fields.headline && !fields.list.length && !fields.bottom) {
+    throw new Error("Could not read the poster text");
+  }
+  // The model must never smuggle a blocked reference in — if one
+  // appears that the user did not write, drop that field.
+  for (const k of ["headline", "cta", "bottom"]) {
+    if (fields[k] && titleHasBlocked(fields[k]) && !titleHasBlocked(text)) fields[k] = "";
+  }
+  fields.list = fields.list.filter((item) => !(titleHasBlocked(item) && !titleHasBlocked(text)));
+  return { fields, background };
+}
+
+// Heuristic fallback when the model parse fails: first line = headline,
+// last line = bottom line if it looks like a contact line, the middle
+// lines = list. Uses only the user's own words.
+function parsePosterFallback(text) {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) throw new Error("Could not read the poster text");
+  const fields = { headline: "", list: [], cta: "", bottom: "" };
+  fields.headline = lines[0] || "";
+  let rest = lines.slice(1);
+  const last = rest[rest.length - 1] || "";
+  if (/contact|call|whatsapp|message|help|victim/i.test(last) && rest.length > 1) {
+    fields.bottom = last;
+    rest = rest.slice(0, -1);
+  }
+  fields.list = rest.slice(0, 12);
+  return { fields, background: "" };
+}
+
+// Background prompt for FLUX: the scene, plus a hard no-text rule.
+// FLUX is good at following "no text"; even a stray word is harmless
+// here because the poster text is drawn by Canvas on top.
+function posterBackgroundPrompt(scene) {
+  const s = (scene || "clean professional background, bright, photorealistic").slice(0, 300);
   return (
-    "Professional Facebook ad poster, Canva style, clean modern design, " +
-    "high-contrast, readable layout, bold headline. " +
-    "The poster must show this text EXACTLY as written, with correct spelling: " + quoted + ". " +
-    "You decide the layout, font, size and colors — make it look like a professional ad. " +
-    layout
+    s + ". Photorealistic background photo for a Facebook ad poster. " +
+    "IMPORTANT: absolutely no text, no words, no letters, no numbers, no typography, no signs, no watermark anywhere in the image — image only."
   );
 }
 
-async function callPoster(text, imageB64) {
-  const finalPrompt = buildPosterPrompt(text, !!imageB64);
-  if (imageB64) {
-    // Base photo set: the edit model turns it into a poster and keeps
-    // the original subject.
-    return callEdit(finalPrompt, imageB64);
+// Translate poster fields to Hindi (Devanagari) or English. The chat
+// model translates text perfectly — this is the reliable way to get
+// Hindi + English poster text. Same keys back, same item count.
+async function translatePosterFields(fields, target, modelId) {
+  const lang = target === "hi" ? "Hindi (Devanagari script)" : "English";
+  const system =
+    "You translate a Facebook ad poster's text into " + lang + ". Reply with ONLY a JSON object, no other text, no markdown: " +
+    "{\"headline\": \"...\", \"list\": [\"...\", \"...\"], \"cta\": \"...\", \"bottom\": \"...\"}. " +
+    "Translate every field that has text; keep the same number of list items, in the same order; keep names, numbers and phone numbers exactly as written. " +
+    "Never add any emergency support number, government portal, or cyber-crime reporting website. " +
+    "Answer immediately with the JSON only — do not think step by step, do not explain anything.";
+  const reply = await callChutes(
+    [
+      { role: "system", content: system },
+      { role: "user", content: JSON.stringify(fields).slice(0, 2000) },
+    ],
+    2000,
+    modelId
+  );
+  const m = (reply || "").match(/\{[\s\S]*\}/);
+  if (!m) throw new Error("Translation failed");
+  let parsed;
+  try {
+    parsed = JSON.parse(m[0]);
+  } catch {
+    throw new Error("Translation failed");
   }
-  // No base photo: FLUX renders text in images best, so it draws the
-  // poster from scratch. No prompt expansion here — the poster words
-  // must stay exactly as the user wrote them.
-  return callImage(finalPrompt, "flux");
+  const clean = (v) => (typeof v === "string" ? v.trim() : "");
+  const out = {
+    headline: clean(parsed.headline),
+    list: Array.isArray(parsed.list) ? parsed.list.map(clean).filter(Boolean) : [],
+    cta: clean(parsed.cta),
+    bottom: clean(parsed.bottom),
+  };
+  // A translation must never introduce a blocked reference.
+  const src = JSON.stringify(fields);
+  for (const k of ["headline", "cta", "bottom"]) {
+    if (out[k] && titleHasBlocked(out[k]) && !titleHasBlocked(src)) throw new Error("Translation failed");
+  }
+  if (out.list.some((item) => titleHasBlocked(item) && !titleHasBlocked(src))) {
+    throw new Error("Translation failed");
+  }
+  return out;
 }
 
 // Title/caption guard (v4.6): a generated title must never contain one
@@ -403,7 +496,9 @@ async function callTitle(prompt, kind, modelId) {
         { role: "system", content: sys },
         { role: "user", content: userMsg },
       ],
-      200,
+      // 1000, not 200: this model spends tokens on internal reasoning
+      // first, and a 200 cap can leave nothing for the actual caption.
+      1000,
       modelId
     );
     const title = (reply || "")
@@ -523,9 +618,11 @@ function readBody(req) {
     let body = "";
     req.on("data", (chunk) => {
       body += chunk;
-      if (body.length > 2_000_000) {
-        // 2 MB: a reference photo (downscaled JPEG) plus the prompt fits;
-        // chat history (40 messages) fits too.
+      if (body.length > 8_000_000) {
+        // 8 MB: a reference photo (downscaled JPEG) plus the prompt fits,
+        // and so does a full-size base photo up to the 5,000,000-char
+        // check the poster/image endpoints apply. Chat history
+        // (40 messages) fits too.
         reject(new Error("Request too large"));
         req.destroy();
       }
@@ -604,6 +701,15 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // ULTRA poster (v4.7): the server NEVER asks an image model to draw
+    // text. It parses the user's words into fields (chat model — text is
+    // reliable) and returns a background photo only. The browser draws
+    // the text on top with Canvas, so the spelling is always exact.
+    //   - With a base photo (reference photo / photo being edited): the
+    //     photo is used as-is — no image-model call at all, so nothing
+    //     can garble and it costs nothing.
+    //   - Without one: FLUX generates a background photo with a hard
+    //     no-text instruction.
     if (req.method === "POST" && req.url.split("?")[0] === "/api/poster") {
       if (!CHUTES_API_KEY) {
         return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
@@ -620,28 +726,75 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Poster text is too long — keep it under 2000 characters." });
       }
       // Base photo (reference photo or the photo being edited), data URL
-      // or raw base64. Without one, the poster is drawn from scratch.
+      // or raw base64. Used as-is as the poster background.
       let baseImage = typeof payload.image === "string" ? payload.image.trim() : "";
       baseImage = baseImage.replace(/^data:image\/[a-z]+;base64,/, "");
       if (baseImage && baseImage.length > 5_000_000) {
         return sendJson(res, 400, { error: "Base photo is too large." });
       }
-      let buf = null;
-      let lastErr = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          buf = await callPoster(text.slice(0, 2000), baseImage || null);
-          break;
-        } catch (e) {
-          lastErr = e;
-          if (attempt === 0) await sleep(2000);
-        }
+      // 1. Parse the text into fields (model first, heuristic fallback).
+      let fields = null;
+      let scene = "";
+      try {
+        const parsed = await parsePosterText(text.slice(0, 2000), MODEL);
+        fields = parsed.fields;
+        scene = parsed.background;
+      } catch (e) {
+        // parsePosterFallback returns the same { fields, background }
+        // wrapper as parsePosterText — take the fields out of it.
+        fields = parsePosterFallback(text.slice(0, 2000)).fields;
       }
-      if (!buf) throw lastErr || new Error("Poster generation failed");
-      return sendJson(res, 200, {
-        image: "data:image/jpeg;base64," + buf.toString("base64"),
-        model: "poster",
-      });
+      // 2. Background: the base photo as-is, or a fresh FLUX background
+      // with no text in it.
+      let background = null;
+      if (baseImage) {
+        background = "data:image/jpeg;base64," + baseImage;
+      } else {
+        let buf = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            buf = await callImage(posterBackgroundPrompt(scene), "flux");
+            break;
+          } catch (e) {
+            lastErr = e;
+            if (attempt === 0) await sleep(2000);
+          }
+        }
+        if (!buf) throw lastErr || new Error("Poster background failed");
+        background = "data:image/jpeg;base64," + buf.toString("base64");
+      }
+      return sendJson(res, 200, { fields, background, model: "poster-ultra" });
+    }
+
+    // Translate poster fields to Hindi (Devanagari) or English. The
+    // chat model translates text exactly — the poster text stays correct
+    // in both languages, and the Canvas draws it exactly.
+    if (req.method === "POST" && req.url.split("?")[0] === "/api/translate-poster") {
+      if (!CHUTES_API_KEY) {
+        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
+      }
+      let payload;
+      try {
+        payload = JSON.parse(await readBody(req));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid JSON body." });
+      }
+      const target = payload.target === "hi" ? "hi" : "en";
+      const fields = payload.fields && typeof payload.fields === "object" ? payload.fields : null;
+      if (!fields) return sendJson(res, 400, { error: "No poster text to translate." });
+      const clean = (v) => (typeof v === "string" ? v.trim().slice(0, 500) : "");
+      const input = {
+        headline: clean(fields.headline),
+        list: Array.isArray(fields.list) ? fields.list.map(clean).filter(Boolean).slice(0, 12) : [],
+        cta: clean(fields.cta),
+        bottom: clean(fields.bottom),
+      };
+      if (!input.headline && !input.list.length && !input.bottom) {
+        return sendJson(res, 400, { error: "No poster text to translate." });
+      }
+      const out = await translatePosterFields(input, target, MODEL);
+      return sendJson(res, 200, { fields: out, target });
     }
 
     if (req.method === "POST" && req.url.split("?")[0] === "/api/title") {
