@@ -25,7 +25,7 @@
     lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
-    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo or Poster to create", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, Poster to make a Facebook ad poster with exact text — type it, edit it, download it — or Chat to ask anything. Upload a Reference photo to keep the same face in every photo." },
+    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo or Poster to create", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Poster to make a Facebook ad poster — just tell me what you want in Bangla or English and I'll build it, then keep improving it until you like it. Upload a Reference photo to keep the same face in every photo." },
     voice: { name: "Voice", subtitle: "Write the text — I'll speak it out loud", placeholder: "Write the text to speak...", hint: "Write any text and tap Send — I'll speak it in the voice you pick below." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
@@ -393,13 +393,13 @@
       switchGroup("normal");
       setComposerMode(editPhotoKind);
       inputBox.placeholder = editPhotoKind === "poster"
-        ? "What should the poster say now? Headline, offer, price, phone... (Enter adds a line)"
+        ? "What should change? Write it in Bangla or English... (Enter adds a line)"
         : "What to change in this photo? e.g. change the dress to blue";
       inputBox.focus();
     } else if (composerMode === "photo") {
       inputBox.placeholder = "Write your photo prompt...";
     } else if (composerMode === "poster") {
-      inputBox.placeholder = "What should the poster say? Headline, offer, price, phone... (Enter adds a line)";
+      inputBox.placeholder = "Tell me what you want — in Bangla or English — e.g. 'ei photo diye poster banaw' (Enter adds a line)";
     }
   }
 
@@ -528,7 +528,7 @@
     subtitle.textContent = MODES[currentMode].subtitle;
     if (group === "voice") inputBox.placeholder = "Write the text to speak...";
     else if (group === "normal" && composerMode === "photo") inputBox.placeholder = "Write your photo prompt...";
-    else if (group === "normal" && composerMode === "poster") inputBox.placeholder = "What should the poster say? Headline, offer, price, phone... (Enter adds a line)";
+    else if (group === "normal" && composerMode === "poster") inputBox.placeholder = "Tell me what you want — in Bangla or English — e.g. 'ei photo diye poster banaw' (Enter adds a line)";
     else inputBox.placeholder = MODES[currentMode].placeholder;
     // Chat model picker: Professional + Normal Chat only. It does not
     // affect photos (prompt expansion always uses the default), posters,
@@ -951,17 +951,16 @@
     }
   }
 
-  // Ultra Poster (v4.7): the image model NEVER draws text — that is
-  // what garbled it in v4.6 ("COMMON ONLINE SCAMS" -> "phn e_a dNLINE
-  // SCAMS"). The server parses the typed text into fields and returns a
-  // background photo only; the browser draws the text on top with Canvas
-  // (public/poster.js), so the spelling is always exactly what the user
-  // typed, Hindi or English. Text edits after that are free — the canvas
-  // redraws instantly, no API calls.
+  // Poster Agent (v4.8): free-form — the user talks to an agent in
+  // Bangla, Hindi or English, and the agent plans the poster. The user
+  // gives a photo/post and writes what they want; the agent understands
+  // it, builds the poster, and follow-ups change only what is asked.
+  // No structured fields to fill — the agent does the work. The canvas
+  // drawing is unchanged (v4.7 — exact text).
   async function generatePoster(text) {
     text = (text || inputBox.value.trim());
     if (!text) {
-      addMessage("assistant", "Write what the poster should say first — headline, offer, price, phone number...");
+      addMessage("assistant", "Tell me what you want on the poster — in Bangla or English. You can attach a photo first and I'll use it as the background.");
       inputBox.focus();
       return;
     }
@@ -970,19 +969,32 @@
     // the poster background, used as-is.
     var baseImage = editPhoto || refPhoto;
     var isEdit = !!editPhoto;
+    // Follow-up: the latest poster (if any) goes along so the agent
+    // changes only what this message asks for.
+    var lastPoster = null;
+    for (var i = histories[currentMode].length - 1; i >= 0; i--) {
+      if (histories[currentMode][i].poster) { lastPoster = histories[currentMode][i]; break; }
+    }
+    var prev = lastPoster ? {
+      headline: lastPoster.poster.fields.headline,
+      list: lastPoster.poster.fields.list,
+      cta: lastPoster.poster.fields.cta,
+      bottom: lastPoster.poster.fields.bottom,
+      style: lastPoster.poster.style
+    } : null;
     inputBox.value = "";
     autoResize();
     addMessage("user", "Poster: " + text);
     setBusy(true);
-    showTyping("Making your poster...");
+    showTyping("Working on your poster...");
     try {
       // v4.7.1: 200s client cap — above the server's worst case
-      // (~180s: 60s parse + 120s image), so a stalled connection can
+      // (~180s: 60s agent + 120s image), so a stalled connection can
       // never leave the UI stuck busy with no message.
-      var res = await fetchWithTimeout("/api/poster", {
+      var res = await fetchWithTimeout("/api/poster-agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text, image: baseImage || undefined }),
+        body: JSON.stringify({ text: text, image: baseImage || undefined, prev: prev || undefined }),
       }, 200000, "The poster service took too long to respond.");
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
@@ -993,7 +1005,17 @@
         throw new Error("The poster service returned an unexpected reply. Your text is safe — tap Send again.");
       }
       hideTyping();
-      addPosterMessage(data.fields, data.background, text, data.backgroundSource);
+      // The agent replies in the user's own language — show it, then
+      // the poster. A follow-up updates the latest poster in place so
+      // the chat does not fill with duplicate posters.
+      if (data.reply) addMessage("assistant", data.reply);
+      if (data.needText) {
+        // Nothing to draw yet — the agent asked the user a question.
+      } else if (prev && lastPoster) {
+        updatePosterMessage(lastPoster, data.fields, data.background, data.backgroundSource, data.style || "alert");
+      } else {
+        addPosterMessage(data.fields, data.background, text, data.backgroundSource, data.style || "alert");
+      }
       // The poster now has its own editor — the edit source is done.
       if (isEdit) setEditPhoto(null);
     } catch (err) {
@@ -1028,7 +1050,7 @@
     }
   }
 
-  function addPosterMessage(fields, background, prompt, backgroundSource) {
+  function addPosterMessage(fields, background, prompt, backgroundSource, style) {
     // Coerce the fields into the exact shape the editor and the canvas
     // expect — a malformed reply must never reach the render and throw
     // there (v4.7.2).
@@ -1042,12 +1064,41 @@
     histories[currentMode].push({
       role: "assistant",
       content: "[Poster]",
-      poster: { fields: safeFields, background: background || null, backgroundSource: backgroundSource || "flux", style: "alert" },
+      poster: { fields: safeFields, background: background || null, backgroundSource: backgroundSource || "flux", style: style || "alert" },
       prompt: prompt || "",
       kind: "poster",
     });
     saveHistory(currentMode);
     render();
+  }
+
+  // A follow-up in Poster mode updates the latest poster in place —
+  // the agent changes only what was asked for, and the chat does not
+  // fill with duplicate posters (v4.8).
+  function updatePosterMessage(m, fields, background, backgroundSource, style) {
+    fields = (fields && typeof fields === "object" && !Array.isArray(fields)) ? fields : {};
+    m.poster.fields = {
+      headline: typeof fields.headline === "string" ? fields.headline : "",
+      list: Array.isArray(fields.list) ? fields.list.filter(function (s) { return typeof s === "string"; }) : [],
+      cta: typeof fields.cta === "string" ? fields.cta : "",
+      bottom: typeof fields.bottom === "string" ? fields.bottom : "",
+    };
+    if (background !== undefined) m.poster.background = background;
+    m.poster.backgroundSource = backgroundSource || m.poster.backgroundSource || "gradient";
+    if (style) m.poster.style = style;
+    m._bgImg = null; // the background may have changed — reload it
+    saveHistory(currentMode);
+    render();
+    // The poster is not the last message anymore (the follow-up and the
+    // agent's reply are) — bring it into view so the user sees the
+    // change instead of only the editor below.
+    try {
+      if (chatBox.querySelectorAll) {
+        var canvases = chatBox.querySelectorAll(".poster-canvas");
+        var last = canvases[canvases.length - 1];
+        if (last && last.scrollIntoView) last.scrollIntoView({ block: "center" });
+      }
+    } catch (e) {}
   }
 
   // Copy a canvas poster (PNG) to the clipboard.
@@ -1148,24 +1199,66 @@
     cap.className = "img-model";
     // v4.7.1: say so when the background is a gradient fallback, so the
     // user knows why there is no photo — and that New background retries it.
-    cap.textContent = "Made with Poster (Ultra) — text is exact, edit it below" +
+    cap.textContent = "Made with Poster (Ultra) — text is exact. Tell me what to change, or edit it below" +
       (p.backgroundSource === "gradient" ? " (gradient background — the photo service was slow; tap New background to retry)" : "");
     div.appendChild(cap);
 
+    // Draw status: the canvas must never sit blank white with no word
+    // (v4.8 — on the user's laptop the preview came up empty while the
+    // editor below it rendered fine). The status shows until the first
+    // successful draw, then disappears.
+    var drawStatus = document.createElement("div");
+    drawStatus.className = "poster-draw-status";
+    drawStatus.textContent = "Drawing poster...";
+    div.appendChild(drawStatus);
+
     var bgImg = m._bgImg || null;
+    var drawn = false;
+    var retryBtn = null;
+    function showDrawError(msg) {
+      drawStatus.textContent = msg;
+      if (!drawStatus.parentNode) { try { div.insertBefore(drawStatus, cap); } catch (e) {} }
+      if (retryBtn) retryBtn.style.display = "";
+    }
     function draw() {
-      if (!window.PosterUltra) return;
+      if (!window.PosterUltra) return false;
       try {
         window.PosterUltra.drawPoster(canvas, bgImg, p.fields, p.style);
+        drawn = true;
+        if (drawStatus.parentNode) drawStatus.parentNode.removeChild(drawStatus);
+        if (retryBtn) retryBtn.style.display = "none";
+        return true;
       } catch (e) {
         // A canvas failure must never kill the poster editor — the text
         // fields below are the point, and the canvas retries on the
         // next edit (v4.7.2).
         if (window.console && window.console.error) window.console.error("Poster draw failed:", e);
+        showDrawError("Preview could not draw — the editor below still works, and Download will retry.");
+        return false;
       }
     }
+    function ensurePosterLib() {
+      if (window.PosterUltra) return true;
+      // poster.js failed to load (stale cache / hiccup) — load it now
+      // and retry the draw instead of leaving a blank canvas (v4.8).
+      try {
+        var s = document.createElement("script");
+        s.src = "poster.js?v=4.8.0";
+        s.onload = function () { draw(); };
+        s.onerror = function () {
+          showDrawError("Poster preview could not load — tap Retry preview. The editor below still works.");
+        };
+        document.head.appendChild(s);
+      } catch (e) {
+        showDrawError("Poster preview could not load — tap Retry preview. The editor below still works.");
+      }
+      return false;
+    }
     function loadBg() {
-      if (!p.background) { draw(); return; }
+      // Draw immediately (gradient + text) so the canvas is never
+      // blank white while the photo loads — then redraw with the photo.
+      draw();
+      if (!p.background) return;
       if (bgImg && bgImg.src === p.background) { draw(); return; }
       var img = new Image();
       img.onload = function () { m._bgImg = img; bgImg = img; draw(); };
@@ -1174,6 +1267,15 @@
     }
     if (window.PosterUltra) {
       window.PosterUltra.ensurePosterFonts().then(function () { draw(); });
+    } else {
+      ensurePosterLib();
+      // If the library still has not arrived, say so instead of
+      // leaving "Drawing poster..." up forever.
+      setTimeout(function () {
+        if (!drawn && !window.PosterUltra) {
+          showDrawError("Poster preview could not load — tap Retry preview. The editor below still works.");
+        }
+      }, 3000);
     }
     loadBg();
 
@@ -1230,6 +1332,19 @@
       langRow.appendChild(b);
     });
     ed.appendChild(langRow);
+    // v4.8: the agent is the main way to change a poster — the manual
+    // fields are a fallback, hidden until asked for. The user does not
+    // want to fill a form.
+    var editToggle = document.createElement("button");
+    editToggle.className = "img-edit poster-edit-toggle";
+    editToggle.type = "button";
+    editToggle.textContent = "Edit text manually";
+    editToggle.addEventListener("click", function () {
+      var hidden = ed.classList.toggle("hidden");
+      editToggle.textContent = hidden ? "Edit text manually" : "Hide editor";
+    });
+    ed.classList.add("hidden");
+    div.appendChild(editToggle);
     div.appendChild(ed);
 
     var dl = document.createElement("a");
@@ -1267,6 +1382,21 @@
     tb.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg><span>Title</span>';
     tb.addEventListener("click", function () { generateTitle(posterTextForTitle(p), "poster"); });
     div.appendChild(tb);
+    var rb = document.createElement("button");
+    rb.className = "img-edit";
+    rb.type = "button";
+    rb.textContent = "Retry preview";
+    rb.style.display = "none";
+    rb.addEventListener("click", function () {
+      rb.style.display = "none";
+      drawStatus.textContent = "Drawing poster...";
+      if (!drawStatus.parentNode) { try { div.insertBefore(drawStatus, cap); } catch (e) {} }
+      drawn = false;
+      ensurePosterLib();
+      loadBg();
+    });
+    retryBtn = rb;
+    div.appendChild(rb);
   }
 
   // Title (v4.6): one short, catchy caption for a generated photo or

@@ -424,7 +424,14 @@ body {
   margin: 0 auto 8px;
   border-radius: 12px;
   box-shadow: 0 4px 18px rgba(31, 38, 135, 0.18);
+  /* v4.8: never white while loading — a blank canvas looks broken. */
+  background: linear-gradient(180deg, #1d3557, #274c77);
 }
+/* v4.8: draw status line under the poster preview; the manual editor
+   is hidden by default — the agent is the main way to change a poster. */
+.poster-draw-status { font-size: 12px; color: var(--muted); text-align: center; margin: 2px 0 6px; }
+.poster-editor.hidden { display: none; }
+.poster-edit-toggle { margin: 2px 0 6px; }
 .poster-editor {
   display: grid;
   gap: 6px;
