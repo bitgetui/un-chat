@@ -139,6 +139,38 @@ No login. The API key is kept server-side only — it is never sent to the brows
    dropdowns + chips + message text (14px) + input + Send button
    (38px) all shrunk, gaps tightened everywhere. Same layout, same
    features — just a denser, smaller UI. Photo cap (55dvh) unchanged.
+   **v4.6 (2026-12-06 ~19:41, his order): Ad Poster + Title button.**
+   Normal group now has Chat / Photo / **Poster**: type headline + list
+   + contact, the AI lays it out Canva-style (yellow headline banner,
+   white list box, yellow CTA, blue bottom strip — his own scam-poster
+   example as the style). Base photo optional; with photo the edit chute
+   builds on it, without one FLUX draws it from scratch. **Title**
+   button under every generated photo writes ONE caption from the
+   photo's prompt. No-1930/helpline rule enforced in both.
+   **v4.7 Ultra (2026-12-06, his live-test bug report: the v4.6 poster
+   garbled the text — "COMMON ONLINE SCAMS" came out "phn e_a dNLINE
+   SCAMS", "Job & Loan Scams" as "Job & I smood kor"). Root cause: an
+   image model cannot spell reliably, and no prompt fixes that. So the
+   image model NEVER draws text anymore: the chat model parses the typed
+   text into fields (headline / list / CTA / bottom line), the image
+   model only makes the background photo (a base photo is used as-is, no
+   image call at all), and the browser draws the text on top with HTML
+   Canvas — pixel-perfect, exact spelling, Hindi (Devanagari) + English.
+   The poster has a live editor under the preview: edit any field, pick
+   Alert / Sale / Clean style, translate to Hindi or English, New
+   background, Download PNG, Copy photo, Title. Text edits are free
+   (client-side, zero API calls).**
+   **v4.7.1 (2026-12-06, his live-test bug report: the v4.7 poster call
+   hung — "Making your poster..." then nothing for 14 minutes, no error,
+   Send stuck disabled). Root cause: worst case was ~8 min (120s parse +
+   two 180s image retries), past Node's 300s request timeout, while the
+   client fetch had no timeout of its own. Fix: firm caps on every
+   upstream call in /api/poster (parse 60s, image 120s), no image retry,
+   and a gradient-background fallback — a slow/failed background still
+   builds the poster with the exact text; the response says which path
+   ran (flux / base-photo / gradient). The client fetch has its own 200s
+   cap and the error path always shows a message, restores the input and
+   re-enables Send (finally block).**
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.

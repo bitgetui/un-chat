@@ -154,9 +154,9 @@ Language: Answer ONLY in ${lang}. Do not write in any other language.`;
 // ---------------------------------------------------------------------------
 // Chutes call
 // ---------------------------------------------------------------------------
-async function callChutes(messages, maxTokens = 3000, modelId) {
+async function callChutes(messages, maxTokens = 3000, modelId, timeoutMs = 120000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 120000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(CHUTES_URL, {
       method: "POST",
@@ -254,9 +254,9 @@ async function expandPhotoPrompt(shortPrompt) {
   return clean || shortPrompt;
 }
 
-async function callImage(prompt, model) {
+async function callImage(prompt, model, timeoutMs = 180000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(IMAGE_URL, {
       method: "POST",
@@ -339,6 +339,16 @@ async function callEdit(prompt, imageB64) {
 // portal, or cyber-crime reporting step. This extends the Normal-mode
 // no-helpline rule to Poster mode explicitly.
 // ---------------------------------------------------------------------------
+// v4.7.1 — firm caps for the poster pipeline. The old worst case was
+// ~8 minutes (120s parse + two 180s image retries), longer than Node's
+// default 300s request timeout — the server could drop the connection
+// mid-flight while the client waited forever. Now the whole poster
+// finishes in at most 60s (parse) + 120s (image) = 180s, and it ALWAYS
+// returns something usable (see the gradient fallback below).
+// Env-overridable so tests can force a timeout in milliseconds.
+const POSTER_PARSE_TIMEOUT_MS = Number(process.env.POSTER_PARSE_TIMEOUT_MS || 60000);
+const POSTER_IMAGE_TIMEOUT_MS = Number(process.env.POSTER_IMAGE_TIMEOUT_MS || 120000);
+
 // Parse the user's free poster text into structured fields. One short
 // chat-model call; the model only moves the user's own words into
 // slots — it must not add, invent, translate, or "improve" anything.
@@ -354,13 +364,17 @@ async function parsePosterText(text, modelId) {
     "Keep the language the user wrote — do not translate. " +
     "Never add any emergency support number, government portal, or cyber-crime reporting website. " +
     "Answer immediately with the JSON only — do not think step by step, do not explain anything.";
+  // v4.7.1: the parse call gets a firm 60s cap (default) — on timeout
+  // the caller falls back to the heuristic parse, so a slow model
+  // never stalls the whole poster.
   const reply = await callChutes(
     [
       { role: "system", content: system },
       { role: "user", content: text.slice(0, 2000) },
     ],
     2000,
-    modelId
+    modelId,
+    POSTER_PARSE_TIMEOUT_MS
   );
   const m = (reply || "").match(/\{[\s\S]*\}/);
   if (!m) throw new Error("Could not read the poster text");
@@ -710,6 +724,14 @@ const server = http.createServer(async (req, res) => {
     //     can garble and it costs nothing.
     //   - Without one: FLUX generates a background photo with a hard
     //     no-text instruction.
+    // v4.7.1: the live poster call hung with no error — worst case was
+    // ~8 min (120s parse + two 180s image retries), past Node's 300s
+    // request timeout, while the client fetch had no timeout of its
+    // own. Now every upstream call has a firm cap (parse 60s, image
+    // 120s), there is no image retry, and a slow/failed background
+    // falls back to a browser-drawn gradient — the poster ALWAYS
+    // returns within ~180s, with backgroundSource saying which path
+    // ran ("flux" | "base-photo" | "gradient").
     if (req.method === "POST" && req.url.split("?")[0] === "/api/poster") {
       if (!CHUTES_API_KEY) {
         return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
@@ -742,29 +764,34 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         // parsePosterFallback returns the same { fields, background }
         // wrapper as parsePosterText — take the fields out of it.
+        console.error("Poster parse failed, using heuristic fallback:", e.message);
         fields = parsePosterFallback(text.slice(0, 2000)).fields;
       }
       // 2. Background: the base photo as-is, or a fresh FLUX background
-      // with no text in it.
+      // with no text in it. v4.7.1: ONE attempt with a firm 120s cap
+      // and NO retry — if the photo service is slow or fails, the
+      // poster still builds on a clean gradient drawn by the browser
+      // (poster.js already draws a gradient when background is null),
+      // so the user's exact text always renders and the editor always
+      // appears. The response says which path was used.
       let background = null;
+      let backgroundSource = "gradient";
       if (baseImage) {
         background = "data:image/jpeg;base64," + baseImage;
+        backgroundSource = "base-photo";
       } else {
-        let buf = null;
-        let lastErr = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            buf = await callImage(posterBackgroundPrompt(scene), "flux");
-            break;
-          } catch (e) {
-            lastErr = e;
-            if (attempt === 0) await sleep(2000);
-          }
+        try {
+          const buf = await callImage(posterBackgroundPrompt(scene), "flux", POSTER_IMAGE_TIMEOUT_MS);
+          background = "data:image/jpeg;base64," + buf.toString("base64");
+          backgroundSource = "flux";
+        } catch (e) {
+          console.error("Poster background failed, using gradient fallback:", e.message);
+          background = null;
+          backgroundSource = "gradient";
         }
-        if (!buf) throw lastErr || new Error("Poster background failed");
-        background = "data:image/jpeg;base64," + buf.toString("base64");
       }
-      return sendJson(res, 200, { fields, background, model: "poster-ultra" });
+      console.log("Poster built: background=" + backgroundSource);
+      return sendJson(res, 200, { fields, background, backgroundSource, model: "poster-ultra" });
     }
 
     // Translate poster fields to Hindi (Devanagari) or English. The
