@@ -171,6 +171,7 @@ No login. The API key is kept server-side only — it is never sent to the brows
    ran (flux / base-photo / gradient). The client fetch has its own 200s
    cap and the error path always shows a message, restores the input and
    re-enables Send (finally block).**
+   **v4.8 Poster Agent (2026-12-06, his order: the Poster editor showed on his laptop but the preview above it was blank, and he wants a free-form agent, not structured fields). New endpoint /api/poster-agent: the user writes what he wants in Bangla (Banglish / Bengali script), Hindi or English — "ei photo diye scam poster banaw", "headline ta Hindi te koro" — and the chat model plans the poster (headline/list/CTA/bottom, style, background) and replies in his language; follow-ups change only what is asked and update the poster in place. If the instruction has no poster text, the agent asks what to write instead of inventing a headline. The manual editor is still there, hidden behind an "Edit text manually" toggle. Preview hardening: the canvas draws immediately (gradient + text) instead of waiting for the photo, has a dark background so it is never blank white, shows a "Drawing poster..." status, reloads poster.js and shows a visible error + Retry preview button if the library fails to load.**
    FLUX renders text in images well, so posters, notices, and letters with text work
    too. Listens to the user, answers freely, and uses the full saved conversation
    as context.

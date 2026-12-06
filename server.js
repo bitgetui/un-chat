@@ -422,6 +422,84 @@ function parsePosterFallback(text) {
   return { fields, background: "" };
 }
 
+// ---------------------------------------------------------------------------
+// Poster Agent (v4.8) — free-form: the user talks to an agent, not a form.
+// "ei photo ta diye scam poster banaw" / "headline ta Hindi te koro" /
+// "background change koro" — in Banglish (Romanized Bangla), Bengali
+// script, Hindi, or English. The chat model reads the instruction like
+// a human agent and returns a poster PLAN as JSON; the app executes it
+// (same canvas drawing as v4.7 — the text stays exact).
+//
+// WHY: the user does not want to fill structured fields. He gives a
+// photo/post and writes what he wants in his own Bangla; the agent must
+// understand it properly and do all the work — build the poster, and on
+// follow-ups change only what is asked for.
+// ---------------------------------------------------------------------------
+// The agent call: one short chat-model call. prev = the current poster
+// (for follow-ups) or null (new poster). Returns { fields, style,
+// backgroundMode, backgroundScene, reply, needText }.
+async function runPosterAgent(text, prev, hasPhoto, modelId) {
+  const prevBlock = prev
+    ? "Current poster — return the COMPLETE poster every time (headline, list, cta, bottom): change ONLY what the new instruction mentions and copy every unchanged part from the current poster above, exactly as it is: " + JSON.stringify(prev).slice(0, 1500) + ". "
+    : "No poster exists yet — this is a new poster. ";
+  const photoBlock = hasPhoto
+    ? "A base photo is attached — use it as the poster background by default (backgroundMode \"keep-photo\"), unless the user asks for a new or different background. "
+    : "No photo is attached — generate a background photo (backgroundMode \"generate\") unless the user wants it plain. ";
+  const system =
+    "You are a poster-design agent inside a chat app. The user writes in Romanized Bangla (Banglish), Bengali script, Hindi, or English — understand all of them like a human agent. " +
+    "Your job: turn their instruction into a poster plan. Reply with ONLY a JSON object, no other text, no markdown: " +
+    "{\"headline\": \"...\", \"list\": [\"...\", \"...\"], \"cta\": \"...\", \"bottom\": \"...\", \"style\": \"alert\", \"backgroundMode\": \"keep-photo\", \"backgroundScene\": \"...\", \"reply\": \"...\", \"needText\": false}. " +
+    prevBlock + photoBlock +
+    "Rules: " +
+    "1. Poster text (headline/list/cta/bottom) uses ONLY the user's own words — never invent a phone number, price, name, or contact; never add words the user did not write. " +
+    "2. Keep the language the user wrote for the poster text — do not translate unless they ask. " +
+    "3. style is \"alert\" (yellow headline, blue strip — scam/urgent), \"sale\" (red — offers/discounts) or \"clean\" (navy — professional). Pick what fits the poster's mood. " +
+    "4. backgroundMode is \"keep-photo\" (use the attached photo), \"generate\" (make a new background photo), or \"gradient\" (plain, no photo). backgroundScene is a short English description of the background photo (a scene, no text in it) — only used when backgroundMode is \"generate\". " +
+    "5. reply is ONE short line in the USER'S language saying what you did, e.g. in Banglish: \"thik ache, poster ta banacchi — upore 'Contact us now' likhlam\". " +
+    "6. If the instruction has NO usable poster text (e.g. only \"ei photo ta improve koro\" with no words to put on it) and there is no previous poster to keep, set needText true and reply asking what text to put on the poster — do not invent a headline. " +
+    "7. On a follow-up, change ONLY what the new instruction mentions; keep every other field, the style, and the background unless asked to change them. " +
+    "8. Never add any emergency support number, government portal, or cyber-crime reporting website. " +
+    "Answer immediately with the JSON only — do not think step by step, do not explain anything.";
+  const reply = await callChutes(
+    [
+      { role: "system", content: system },
+      { role: "user", content: text.slice(0, 2000) },
+    ],
+    1500,
+    modelId,
+    POSTER_PARSE_TIMEOUT_MS
+  );
+  const m = (reply || "").match(/\{[\s\S]*\}/);
+  if (!m) throw new Error("Could not understand the instruction");
+  let plan;
+  try {
+    plan = JSON.parse(m[0]);
+  } catch {
+    throw new Error("Could not understand the instruction");
+  }
+  const clean = (v) => (typeof v === "string" ? v.trim() : "");
+  const fields = {
+    headline: clean(plan.headline),
+    list: Array.isArray(plan.list) ? plan.list.map(clean).filter(Boolean).slice(0, 12) : [],
+    cta: clean(plan.cta),
+    bottom: clean(plan.bottom),
+  };
+  const style = ["alert", "sale", "clean"].includes(plan.style) ? plan.style : "alert";
+  const backgroundMode = ["keep-photo", "generate", "gradient"].includes(plan.backgroundMode)
+    ? plan.backgroundMode
+    : hasPhoto ? "keep-photo" : "generate";
+  const backgroundScene = clean(plan.backgroundScene);
+  const agentReply = clean(plan.reply);
+  const needText = plan.needText === true;
+  // Blocked references must never be smuggled in by the model.
+  for (const k of ["headline", "cta", "bottom"]) {
+    if (fields[k] && titleHasBlocked(fields[k]) && !titleHasBlocked(text)) fields[k] = "";
+  }
+  fields.list = fields.list.filter((item) => !(titleHasBlocked(item) && !titleHasBlocked(text)));
+  const safeReply = titleHasBlocked(agentReply) && !titleHasBlocked(text) ? "" : agentReply;
+  return { fields, style, backgroundMode, backgroundScene, reply: safeReply, needText };
+}
+
 // Background prompt for FLUX: the scene, plus a hard no-text rule.
 // FLUX is good at following "no text"; even a stray word is harmless
 // here because the poster text is drawn by Canvas on top.
@@ -792,6 +870,84 @@ const server = http.createServer(async (req, res) => {
       }
       console.log("Poster built: background=" + backgroundSource);
       return sendJson(res, 200, { fields, background, backgroundSource, model: "poster-ultra" });
+    }
+
+    // Poster Agent (v4.8): free-form — the user talks to an agent in
+    // Bangla/English/Hindi and the agent plans the poster. Same canvas
+    // drawing as v4.7 (exact text), same background rules, same caps
+    // and gradient fallback as /api/poster.
+    if (req.method === "POST" && req.url.split("?")[0] === "/api/poster-agent") {
+      if (!CHUTES_API_KEY) {
+        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
+      }
+      let payload;
+      try {
+        payload = JSON.parse(await readBody(req));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid JSON body." });
+      }
+      const text = typeof payload.text === "string" ? payload.text.trim() : "";
+      if (!text) return sendJson(res, 400, { error: "Tell me what you want on the poster first." });
+      if (text.length > 2000) {
+        return sendJson(res, 400, { error: "That is too long — keep it under 2000 characters." });
+      }
+      let baseImage = typeof payload.image === "string" ? payload.image.trim() : "";
+      baseImage = baseImage.replace(/^data:image\/[a-z]+;base64,/, "");
+      if (baseImage && baseImage.length > 5_000_000) {
+        return sendJson(res, 400, { error: "Base photo is too large." });
+      }
+      const prev = payload.prev && typeof payload.prev === "object" && !Array.isArray(payload.prev)
+        ? {
+            headline: typeof payload.prev.headline === "string" ? payload.prev.headline.slice(0, 500) : "",
+            list: Array.isArray(payload.prev.list) ? payload.prev.list.filter((s) => typeof s === "string").map((s) => s.slice(0, 500)).slice(0, 12) : [],
+            cta: typeof payload.prev.cta === "string" ? payload.prev.cta.slice(0, 500) : "",
+            bottom: typeof payload.prev.bottom === "string" ? payload.prev.bottom.slice(0, 500) : "",
+            style: ["alert", "sale", "clean"].includes(payload.prev.style) ? payload.prev.style : "alert",
+          }
+        : null;
+      // 1. The agent plans the poster from the free-form instruction.
+      let plan = null;
+      try {
+        plan = await runPosterAgent(text.slice(0, 2000), prev, !!baseImage, MODEL);
+      } catch (e) {
+        console.error("Poster agent failed, using heuristic fallback:", e.message);
+        try {
+          const fb = parsePosterFallback(text.slice(0, 2000)).fields;
+          plan = { fields: fb, style: (prev && prev.style) || "alert", backgroundMode: baseImage ? "keep-photo" : "generate", backgroundScene: "", reply: "", needText: false };
+        } catch (e2) {
+          return sendJson(res, 400, { error: "Could not understand that — tell me the headline and what to list on the poster." });
+        }
+      }
+      // Nothing to put on the poster yet — the agent asks the user.
+      if (plan.needText && !prev) {
+        return sendJson(res, 200, { fields: plan.fields, style: plan.style, background: null, backgroundSource: "gradient", reply: plan.reply || "Poster e ki likhte hobe bolo — headline ar ki ki thakbe?", needText: true, model: "poster-agent" });
+      }
+      // A follow-up that returns no text at all keeps the previous
+      // fields — the agent may have only changed the background/style.
+      let fields = plan.fields;
+      if (prev && !fields.headline && !fields.list.length && !fields.bottom && !fields.cta) {
+        fields = { headline: prev.headline, list: prev.list.slice(), cta: prev.cta, bottom: prev.bottom };
+      }
+      // 2. Background: attached photo as-is, a fresh FLUX background, or
+      // a gradient — same rules and caps as /api/poster.
+      let background = null;
+      let backgroundSource = "gradient";
+      if (plan.backgroundMode === "keep-photo" && baseImage) {
+        background = "data:image/jpeg;base64," + baseImage;
+        backgroundSource = "base-photo";
+      } else if (plan.backgroundMode === "generate") {
+        try {
+          const buf = await callImage(posterBackgroundPrompt(plan.backgroundScene), "flux", POSTER_IMAGE_TIMEOUT_MS);
+          background = "data:image/jpeg;base64," + buf.toString("base64");
+          backgroundSource = "flux";
+        } catch (e) {
+          console.error("Poster background failed, using gradient fallback:", e.message);
+          background = null;
+          backgroundSource = "gradient";
+        }
+      }
+      console.log("Poster agent built: background=" + backgroundSource + " needText=" + !!plan.needText);
+      return sendJson(res, 200, { fields, style: plan.style, background, backgroundSource, reply: plan.reply || "", needText: false, model: "poster-agent" });
     }
 
     // Translate poster fields to Hindi (Devanagari) or English. The
