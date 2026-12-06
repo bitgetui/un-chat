@@ -393,13 +393,13 @@
       switchGroup("normal");
       setComposerMode(editPhotoKind);
       inputBox.placeholder = editPhotoKind === "poster"
-        ? "What should the poster say now? Headline, offer, price, phone..."
+        ? "What should the poster say now? Headline, offer, price, phone... (Enter adds a line)"
         : "What to change in this photo? e.g. change the dress to blue";
       inputBox.focus();
     } else if (composerMode === "photo") {
       inputBox.placeholder = "Write your photo prompt...";
     } else if (composerMode === "poster") {
-      inputBox.placeholder = "What should the poster say? Headline, offer, price, phone...";
+      inputBox.placeholder = "What should the poster say? Headline, offer, price, phone... (Enter adds a line)";
     }
   }
 
@@ -528,7 +528,7 @@
     subtitle.textContent = MODES[currentMode].subtitle;
     if (group === "voice") inputBox.placeholder = "Write the text to speak...";
     else if (group === "normal" && composerMode === "photo") inputBox.placeholder = "Write your photo prompt...";
-    else if (group === "normal" && composerMode === "poster") inputBox.placeholder = "What should the poster say? Headline, offer, price, phone...";
+    else if (group === "normal" && composerMode === "poster") inputBox.placeholder = "What should the poster say? Headline, offer, price, phone... (Enter adds a line)";
     else inputBox.placeholder = MODES[currentMode].placeholder;
     // Chat model picker: Professional + Normal Chat only. It does not
     // affect photos (prompt expansion always uses the default), posters,
@@ -633,6 +633,7 @@
     msgs.forEach(function (m) {
       var div = document.createElement("div");
       div.className = "msg " + (m.role === "user" ? "user" : "ai");
+      try {
       if (m.poster) {
         renderPosterMessage(m, div);
         chatBox.appendChild(div);
@@ -716,6 +717,17 @@
         div.appendChild(copyBtn);
       }
       chatBox.appendChild(div);
+      } catch (err) {
+        // One broken message must never wipe the chat or swallow the
+        // error bubble that explains it (v4.7.2: a throwing poster
+        // render hid its own "Poster failed" message, leaving the user
+        // staring at silence). Show a fallback for that message only
+        // and keep rendering the rest.
+        try { div.innerHTML = ""; } catch (e) {}
+        div.className = "msg ai";
+        div.textContent = "Couldn't show this message: " + (err && err.message ? err.message : "unknown error") + " Your other messages are unaffected.";
+        if (!div.parentNode) chatBox.appendChild(div);
+      }
     });
     chatBox.scrollTop = chatBox.scrollHeight;
   }
@@ -974,6 +986,12 @@
       }, 200000, "The poster service took too long to respond.");
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      // A 200 with no usable fields (bad JSON, truncated body) must fail
+      // LOUDLY here — passing it on would throw inside the render and
+      // the error bubble would swallow itself (v4.7.2).
+      if (!data.fields || typeof data.fields !== "object" || Array.isArray(data.fields)) {
+        throw new Error("The poster service returned an unexpected reply. Your text is safe — tap Send again.");
+      }
       hideTyping();
       addPosterMessage(data.fields, data.background, text, data.backgroundSource);
       // The poster now has its own editor — the edit source is done.
@@ -986,9 +1004,23 @@
         inputBox.value = text;
         autoResize();
       } catch (e) {}
+      var shown = false;
       try {
         addMessage("assistant", "Poster failed: " + err.message + " Your text is back in the box — tap Send again.");
+        shown = true;
       } catch (e) {}
+      if (!shown) {
+        // Last resort: if even the error bubble cannot render, put the
+        // error straight into the chat — there is no path that silently
+        // restores the text with no message (v4.7.2).
+        try {
+          var ed = document.createElement("div");
+          ed.className = "msg ai";
+          ed.textContent = "Poster failed: " + err.message + " Your text is back in the box — tap Send again.";
+          chatBox.appendChild(ed);
+          chatBox.scrollTop = chatBox.scrollHeight;
+        } catch (e2) {}
+      }
     } finally {
       // The UI ALWAYS recovers: Send re-enabled, input focused.
       setBusy(false);
@@ -997,10 +1029,20 @@
   }
 
   function addPosterMessage(fields, background, prompt, backgroundSource) {
+    // Coerce the fields into the exact shape the editor and the canvas
+    // expect — a malformed reply must never reach the render and throw
+    // there (v4.7.2).
+    fields = (fields && typeof fields === "object" && !Array.isArray(fields)) ? fields : {};
+    var safeFields = {
+      headline: typeof fields.headline === "string" ? fields.headline : "",
+      list: Array.isArray(fields.list) ? fields.list.filter(function (s) { return typeof s === "string"; }) : [],
+      cta: typeof fields.cta === "string" ? fields.cta : "",
+      bottom: typeof fields.bottom === "string" ? fields.bottom : "",
+    };
     histories[currentMode].push({
       role: "assistant",
       content: "[Poster]",
-      poster: { fields: fields, background: background || null, backgroundSource: backgroundSource || "flux", style: "alert" },
+      poster: { fields: safeFields, background: background || null, backgroundSource: backgroundSource || "flux", style: "alert" },
       prompt: prompt || "",
       kind: "poster",
     });
@@ -1113,7 +1155,14 @@
     var bgImg = m._bgImg || null;
     function draw() {
       if (!window.PosterUltra) return;
-      window.PosterUltra.drawPoster(canvas, bgImg, p.fields, p.style);
+      try {
+        window.PosterUltra.drawPoster(canvas, bgImg, p.fields, p.style);
+      } catch (e) {
+        // A canvas failure must never kill the poster editor — the text
+        // fields below are the point, and the canvas retries on the
+        // next edit (v4.7.2).
+        if (window.console && window.console.error) window.console.error("Poster draw failed:", e);
+      }
     }
     function loadBg() {
       if (!p.background) { draw(); return; }
@@ -1135,7 +1184,11 @@
       lab.textContent = labelText;
       ed.appendChild(lab);
       var input = multiline ? document.createElement("textarea") : document.createElement("input");
-      input.type = multiline ? undefined : "text";
+      // Never set .type on a textarea: HTMLTextAreaElement.type is
+      // getter-only, and assigning it throws in strict mode — that one
+      // line silently killed every poster render (v4.7.2). Single-line
+      // fields are <input> and take a type; textareas never need one.
+      if (!multiline) input.type = "text";
       input.value = value || "";
       if (multiline) input.rows = 4;
       input.addEventListener("input", function () { onInput(input.value); draw(); });
@@ -1487,6 +1540,10 @@
   inputBox.addEventListener("input", autoResize);
   inputBox.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey) {
+      // Poster text is multi-line by nature (headline, list, contact):
+      // Enter adds a new line there and Send makes the poster. In every
+      // other mode Enter sends, as before (v4.7.2).
+      if (composerMode === "poster") return;
       e.preventDefault();
       sendMessage();
     }

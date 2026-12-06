@@ -238,7 +238,11 @@
   // list[], cta, bottom }. styleName = "alert" | "sale" | "clean".
   function drawPoster(canvas, bgImage, fields, styleName) {
     var ctx = canvas.getContext("2d");
-    if (canvas.width !== SIZE) canvas.width = SIZE;
+    if (!ctx) return null;
+    // Never trust the caller: a missing fields object must draw an empty
+    // poster, not throw (v4.7.2 — an undefined fields object crashed the
+    // async draw and left the editor unusable).
+    if (!fields || typeof fields !== "object") fields = {};
     if (canvas.height !== SIZE) canvas.height = SIZE;
     var f = {
       headline: (fields.headline || "").trim(),
