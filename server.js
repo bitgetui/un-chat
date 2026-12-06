@@ -317,6 +317,112 @@ async function callEdit(prompt, imageB64) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Ad Poster (v4.6) — Canva-style Facebook ad poster maker.
+//
+// HARD RULE: the poster text comes ONLY from what the user typed. The
+// server never adds, and never mentions, any helpline number, government
+// portal, or cyber-crime reporting step. This extends the Normal-mode
+// no-helpline rule to Poster mode explicitly.
+// ---------------------------------------------------------------------------
+// Build the poster instruction from the user's own text only. The AI
+// decides layout, font, size, colors and placement — like a Canva
+// designer — while the words on the poster stay exactly as the user wrote
+// them, with correct spelling.
+function buildPosterPrompt(text, hasBasePhoto) {
+  const quoted = '"' + text + '"';
+  // Proven ad layout (from his reference poster): bold headline banner
+  // across the top, the main message in a clean white box, a bright CTA
+  // button, and a contact strip along the bottom. The spelling rule is
+  // explicit because the old flow garbled words ("Contact jai now").
+  const layout =
+    "Use a clean ad layout: a bold headline banner across the top, the main message in a clean white box, a bright CTA button, and a contact strip along the bottom. " +
+    "If the text asks people to contact via Messenger, add a small Messenger chat-bubble icon beside the contact line. " +
+    "Double-check every word is spelled exactly as written — do not garble, merge, or invent words.";
+  if (hasBasePhoto) {
+    return (
+      "Turn this photo into a professional Facebook ad poster. " +
+      "Add the following text EXACTLY as written, with correct spelling: " + quoted + ". " +
+      "You decide the layout, font, size, colors and placement — make it clean, " +
+      "readable, high-contrast, like a professional Canva ad. " +
+      "Keep the original photo subject unchanged. " +
+      layout
+    );
+  }
+  return (
+    "Professional Facebook ad poster, Canva style, clean modern design, " +
+    "high-contrast, readable layout, bold headline. " +
+    "The poster must show this text EXACTLY as written, with correct spelling: " + quoted + ". " +
+    "You decide the layout, font, size and colors — make it look like a professional ad. " +
+    layout
+  );
+}
+
+async function callPoster(text, imageB64) {
+  const finalPrompt = buildPosterPrompt(text, !!imageB64);
+  if (imageB64) {
+    // Base photo set: the edit model turns it into a poster and keeps
+    // the original subject.
+    return callEdit(finalPrompt, imageB64);
+  }
+  // No base photo: FLUX renders text in images best, so it draws the
+  // poster from scratch. No prompt expansion here — the poster words
+  // must stay exactly as the user wrote them.
+  return callImage(finalPrompt, "flux");
+}
+
+// Title/caption guard (v4.6): a generated title must never contain one
+// of these. The list itself is a denylist — it is checked against the
+// model's output, never sent to the model and never shown to the user.
+const TITLE_BLOCKED = ["1930", "cybercrime.gov.in", "chakshu"];
+function titleHasBlocked(text) {
+  const s = (text || "").toLowerCase();
+  return TITLE_BLOCKED.some((b) => s.includes(b));
+}
+
+// Write ONE short, catchy title/caption for a generated photo or poster.
+// The chat model is text-only, so it works from the photo's generation
+// prompt (and the poster text), never from the image itself. Kept short
+// on purpose — one caption, few tokens.
+async function callTitle(prompt, kind, modelId) {
+  const system =
+    "You write short, catchy titles and captions for photos, for Facebook posts and ads. " +
+    "Write ONE short catchy title/caption for a " + kind + " made from this prompt: \"" + prompt.slice(0, 2000) + "\". " +
+    "Match the photo's topic and mood — cute and sweet for a cute photo, urgent and caring for a scam-awareness photo, punchy and salesy for a product or ad photo. " +
+    "Write it in the same language the user used in the prompt. " +
+    "Output ONLY the caption — no explanation, no quotation marks, no hashtags unless they fit naturally. Use plain text only. " +
+    "Never add any emergency support number, government portal, or cyber-crime reporting website to the caption. " +
+    "Only use the user's own contact details or words if they were in the prompt.";
+  const userMsg = "Write the title/caption for this " + kind + ".";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sys = attempt === 0
+      ? system
+      : system + " IMPORTANT: the caption must not mention any support number, portal, or reporting website at all.";
+    const reply = await callChutes(
+      [
+        { role: "system", content: sys },
+        { role: "user", content: userMsg },
+      ],
+      200,
+      modelId
+    );
+    const title = (reply || "")
+      .trim()
+      .replace(/^["']|["']$/g, "")
+      // No emojis in titles (house style — the app never uses emojis).
+      // Strip pictographs, variation selectors, joiners and keycaps so
+      // one emoji slipping past the instruction cannot reach the chat.
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{20E3}]/gu, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    if (!title) throw new Error("Empty title from model");
+    if (!titleHasBlocked(title)) return title;
+    // Blocked reference slipped in — generate it once more, cleanly.
+    if (attempt === 0) await sleep(1500);
+  }
+  throw new Error("Title contained a blocked reference — please tap Title again.");
+}
+
 // Text-to-speech via the AudioDojo chute (Kokoro-82M). Returns WAV bytes.
 async function callVoice(text, voice) {
   const controller = new AbortController();
@@ -496,6 +602,64 @@ const server = http.createServer(async (req, res) => {
         model,
         prompt: finalPrompt,
       });
+    }
+
+    if (req.method === "POST" && req.url.split("?")[0] === "/api/poster") {
+      if (!CHUTES_API_KEY) {
+        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
+      }
+      let payload;
+      try {
+        payload = JSON.parse(await readBody(req));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid JSON body." });
+      }
+      const text = typeof payload.text === "string" ? payload.text.trim() : "";
+      if (!text) return sendJson(res, 400, { error: "Write what the poster should say first." });
+      if (text.length > 2000) {
+        return sendJson(res, 400, { error: "Poster text is too long — keep it under 2000 characters." });
+      }
+      // Base photo (reference photo or the photo being edited), data URL
+      // or raw base64. Without one, the poster is drawn from scratch.
+      let baseImage = typeof payload.image === "string" ? payload.image.trim() : "";
+      baseImage = baseImage.replace(/^data:image\/[a-z]+;base64,/, "");
+      if (baseImage && baseImage.length > 5_000_000) {
+        return sendJson(res, 400, { error: "Base photo is too large." });
+      }
+      let buf = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          buf = await callPoster(text.slice(0, 2000), baseImage || null);
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (attempt === 0) await sleep(2000);
+        }
+      }
+      if (!buf) throw lastErr || new Error("Poster generation failed");
+      return sendJson(res, 200, {
+        image: "data:image/jpeg;base64," + buf.toString("base64"),
+        model: "poster",
+      });
+    }
+
+    if (req.method === "POST" && req.url.split("?")[0] === "/api/title") {
+      if (!CHUTES_API_KEY) {
+        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
+      }
+      let payload;
+      try {
+        payload = JSON.parse(await readBody(req));
+      } catch {
+        return sendJson(res, 400, { error: "Invalid JSON body." });
+      }
+      const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
+      if (!prompt) return sendJson(res, 400, { error: "No photo to write a title for." });
+      const kind = payload.kind === "poster" ? "poster" : "photo";
+      const titleModel = CHAT_MODELS[payload.model] ? payload.model : "glm";
+      const title = await callTitle(prompt, kind, CHAT_MODELS[titleModel]);
+      return sendJson(res, 200, { title });
     }
 
     if (req.method === "POST" && req.url.split("?")[0] === "/api/voice") {

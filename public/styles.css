@@ -131,10 +131,10 @@ body {
   color: #fff;
 }
 
-/* Chat / Photo answer mode toggle (shown in the Normal group only) */
+/* Chat / Photo / Poster answer mode toggle (shown in the Normal group only) */
 .answer-toggle {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: 6px;
   margin-bottom: 8px;
 }
@@ -275,6 +275,10 @@ body {
   border: 1px solid var(--accent);
   border-radius: 999px;
   cursor: pointer;
+}
+.img-edit svg {
+  width: 12px; height: 12px;
+  vertical-align: -1px; margin-right: 3px;
 }
 .img-model {
   display: block;

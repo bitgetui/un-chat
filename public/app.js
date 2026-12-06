@@ -12,8 +12,9 @@
 // Three groups, each option only where it is needed — nothing mixes:
 //   Professional — Cyber Lawyer, IT Officer, Wedom Care (drafts; the
 //     "I wrote in" / "Answer in" / Improve controls live only here).
-//   Normal — free chat + Photo (the Chat/Photo toggle and the photo
-//     controls live only here; the Scam Analysis chip only in Chat).
+//   Normal — free chat + Photo + Poster (the Chat/Photo/Poster toggle and
+//     the photo controls live only here; the Scam Analysis chip only in
+//     Chat; the Reference photo button in Photo and Poster).
 //   Voice — Send speaks the text out loud (the voice picker lives
 //     only here; no chat model, no photo controls, no Translate).
 // The group and the persona stay picked, even after reload.
@@ -24,7 +25,7 @@
     lawyer: { name: "Cyber Lawyer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
-    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo to generate", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Chat to ask anything. Upload a Reference photo to keep the same face in every photo." },
+    normal: { name: "Normal", subtitle: "Ask anything — or tap Photo or Poster to create", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, Poster to make a Facebook ad poster, or Chat to ask anything. Upload a Reference photo to keep the same face in every photo." },
     voice: { name: "Voice", subtitle: "Write the text — I'll speak it out loud", placeholder: "Write the text to speak...", hint: "Write any text and tap Send — I'll speak it in the voice you pick below." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
@@ -40,6 +41,7 @@
     ilustmix: "Unreal Anime",
     juggernaut: "Unreal Photo",
     reference: "Reference photo",
+    poster: "Poster",
   };
   var IMAGE_MODEL_KEY = "unchat-image-model";
 
@@ -303,9 +305,12 @@
     img.src = dataUrl;
   }
   function updateRefPhotoUI() {
-    if (refPhotoChip) refPhotoChip.style.display = (refPhoto && currentGroup() === "normal" && composerMode === "photo") ? "" : "none";
+    // The reference / edit-source chips live in Photo AND Poster — both
+    // modes can use a base photo. The model picker is Photo-only.
+    var showSource = currentGroup() === "normal" && (composerMode === "photo" || composerMode === "poster");
+    if (refPhotoChip) refPhotoChip.style.display = (refPhoto && showSource) ? "" : "none";
     if (refPhotoThumb && refPhoto) refPhotoThumb.src = refPhoto;
-    if (editPhotoChip) editPhotoChip.style.display = (editPhoto && currentGroup() === "normal" && composerMode === "photo") ? "" : "none";
+    if (editPhotoChip) editPhotoChip.style.display = (editPhoto && showSource) ? "" : "none";
     if (editPhotoThumb && editPhoto) editPhotoThumb.src = editPhoto;
     if (imageModelSelect) {
       var sourceSet = !!refPhoto || !!editPhoto;
@@ -374,18 +379,27 @@
   // type what to change (dress, background, smile...). The photo being
   // changed wins over the reference face while it is set. After an edit,
   // the new photo becomes the edit source, so changes build on each other.
+  // A poster goes back to Poster mode (its text is poster text); any other
+  // photo goes back to Photo mode.
   var editPhoto = null;
-  function setEditPhoto(dataUrl) {
+  var editPhotoKind = "photo";
+  function setEditPhoto(dataUrl, kind) {
     editPhoto = dataUrl;
+    editPhotoKind = kind === "poster" ? "poster" : "photo";
     updateRefPhotoUI();
     if (dataUrl) {
-      // Editing a photo belongs to the Normal group + Photo — go there.
+      // Editing belongs to the Normal group — Photo for a photo, Poster
+      // for a poster.
       switchGroup("normal");
-      setComposerMode("photo");
-      inputBox.placeholder = "What to change in this photo? e.g. change the dress to blue";
+      setComposerMode(editPhotoKind);
+      inputBox.placeholder = editPhotoKind === "poster"
+        ? "What should the poster say now? Headline, offer, price, phone..."
+        : "What to change in this photo? e.g. change the dress to blue";
       inputBox.focus();
     } else if (composerMode === "photo") {
       inputBox.placeholder = "Write your photo prompt...";
+    } else if (composerMode === "poster") {
+      inputBox.placeholder = "What should the poster say? Headline, offer, price, phone...";
     }
   }
 
@@ -423,6 +437,7 @@
   var toast = document.getElementById("toast");
   var chatModeBtn = document.getElementById("chatModeBtn");
   var photoModeBtn = document.getElementById("photoModeBtn");
+  var posterModeBtn = document.getElementById("posterModeBtn");
   var proSubTabs = document.getElementById("proSubTabs");
   var composerTop = document.getElementById("composerTop");
   var answerLangWrap = document.getElementById("answerLangWrap");
@@ -434,7 +449,7 @@
   var busy = false;
   var histories = loadHistories();
 
-  // Groups: Professional (lawyer/officer/care), Normal (chat/photo),
+  // Groups: Professional (lawyer/officer/care), Normal (chat/photo/poster),
   // Voice (speak). The group is derived from the persona — the persona
   // (currentMode) is the single source of truth, and it stays picked.
   var MODE_KEY = "unchat-mode";
@@ -468,7 +483,7 @@
   function loadLastNormalComposer() {
     try {
       var s = localStorage.getItem(LAST_NORMAL_KEY);
-      if (s === "photo" || s === "chat") return s;
+      if (s === "photo" || s === "chat" || s === "poster") return s;
     } catch (e) { /* ignore */ }
     return "chat";
   }
@@ -476,15 +491,15 @@
     try { localStorage.setItem(LAST_NORMAL_KEY, mode); } catch (e) { /* ignore */ }
   }
 
-  // Chat / Photo / Voice answer mode — what Send does. In the Normal group
-  // it is Chat or Photo; in the Voice group it is always Voice; in the
-  // Professional group it is always Chat.
+  // Chat / Photo / Poster answer mode — what Send does. In the Normal group
+  // it is Chat, Photo, or Poster; in the Voice group it is always Voice;
+  // in the Professional group it is always Chat.
   var COMPOSER_KEY = "unchat-composer-mode";
   var composerMode = "chat";
   function loadComposerMode() {
     try {
       var s = localStorage.getItem(COMPOSER_KEY);
-      if (s === "photo" || s === "chat" || s === "voice") return s;
+      if (s === "photo" || s === "chat" || s === "voice" || s === "poster") return s;
     } catch (e) { /* ignore */ }
     return "chat";
   }
@@ -493,7 +508,7 @@
   }
   function setComposerMode(mode) {
     composerMode = mode;
-    if (mode === "chat" || mode === "photo") saveLastNormalComposer(mode);
+    if (mode === "chat" || mode === "photo" || mode === "poster") saveLastNormalComposer(mode);
     saveComposerMode(mode);
     refreshUI();
   }
@@ -513,25 +528,32 @@
     subtitle.textContent = MODES[currentMode].subtitle;
     if (group === "voice") inputBox.placeholder = "Write the text to speak...";
     else if (group === "normal" && composerMode === "photo") inputBox.placeholder = "Write your photo prompt...";
+    else if (group === "normal" && composerMode === "poster") inputBox.placeholder = "What should the poster say? Headline, offer, price, phone...";
     else inputBox.placeholder = MODES[currentMode].placeholder;
     // Chat model picker: Professional + Normal Chat only. It does not
-    // affect photos (prompt expansion always uses the default) or voice,
-    // so it stays out of the Photo and Voice groups entirely.
+    // affect photos (prompt expansion always uses the default), posters,
+    // or voice, so it stays out of the Photo, Poster and Voice groups.
     if (chatModelRow) chatModelRow.style.display = (group === "pro" || (group === "normal" && composerMode === "chat")) ? "" : "none";
-    // Chat/Photo toggle: only in the Normal group.
+    // Chat/Photo/Poster toggle: only in the Normal group.
     if (answerToggle) answerToggle.style.display = group === "normal" ? "" : "none";
     if (chatModeBtn) chatModeBtn.classList.toggle("active", composerMode === "chat");
     if (photoModeBtn) photoModeBtn.classList.toggle("active", composerMode === "photo");
-    // Quick actions: Normal (chat/photo controls) + Voice (voice picker only).
+    if (posterModeBtn) posterModeBtn.classList.toggle("active", composerMode === "poster");
+    // Quick actions: Normal (chat/photo/poster controls) + Voice (voice picker only).
     if (quickActions) quickActions.style.display = (group === "normal" || group === "voice") ? "" : "none";
     var isPhoto = group === "normal" && composerMode === "photo";
     var isChat = group === "normal" && composerMode === "chat";
+    var isPoster = group === "normal" && composerMode === "poster";
     if (scamChip) scamChip.style.display = isChat ? "" : "none";
+    // Photo model picker + Generate photo: Photo mode only. Poster mode
+    // uses FLUX (no base photo) or the edit model (base photo set), so
+    // the picker does not apply there.
     if (imageModelSelect) imageModelSelect.style.display = isPhoto ? "" : "none";
     if (imageBtn) imageBtn.style.display = isPhoto ? "" : "none";
-    if (refPhotoBtn) refPhotoBtn.style.display = isPhoto ? "" : "none";
-    if (refPhotoChip) refPhotoChip.style.display = (isPhoto && refPhoto) ? "" : "none";
-    if (editPhotoChip) editPhotoChip.style.display = (isPhoto && editPhoto) ? "" : "none";
+    // Reference photo: Photo AND Poster — both can use a base photo.
+    if (refPhotoBtn) refPhotoBtn.style.display = (isPhoto || isPoster) ? "" : "none";
+    if (refPhotoChip) refPhotoChip.style.display = ((isPhoto || isPoster) && refPhoto) ? "" : "none";
+    if (editPhotoChip) editPhotoChip.style.display = ((isPhoto || isPoster) && editPhoto) ? "" : "none";
     if (voiceSelect) voiceSelect.style.display = group === "voice" ? "" : "none";
     // "My voice" controls: record / upload / saved chip — Voice group only.
     if (recordVoiceBtn) recordVoiceBtn.style.display = group === "voice" ? "" : "none";
@@ -585,7 +607,7 @@
       // Photos are NOT saved to localStorage (a photo is ~200 KB of data) —
       // only a text note is kept, so the chat history stays small.
       var clean = histories[mode].slice(-40).map(function (m) {
-        if (m.image) return { role: m.role, content: "[Photo: " + (m.prompt || "") + "]", tag: m.tag || null };
+        if (m.image) return { role: m.role, content: "[" + (m.kind === "poster" ? "Poster" : "Photo") + ": " + (m.prompt || "") + "]", tag: m.tag || null };
         if (m.audio) return { role: m.role, content: "[Voice: " + (m.prompt || "") + "]", tag: m.tag || null };
         return m;
       });
@@ -622,14 +644,14 @@
         var dl = document.createElement("a");
         dl.className = "img-download";
         dl.href = m.image;
-        dl.download = "un-chat-photo-" + (m.model || "flux") + ".jpg";
-        dl.textContent = "Download photo";
+        dl.download = m.kind === "poster" ? "un-chat-poster.jpg" : "un-chat-photo-" + (m.model || "flux") + ".jpg";
+        dl.textContent = m.kind === "poster" ? "Download poster" : "Download photo";
         div.appendChild(dl);
         var eb = document.createElement("button");
         eb.className = "img-edit";
         eb.type = "button";
         eb.textContent = "Edit this photo";
-        eb.addEventListener("click", function () { setEditPhoto(m.image); });
+        eb.addEventListener("click", function () { setEditPhoto(m.image, m.kind); });
         div.appendChild(eb);
         var cb = document.createElement("button");
         cb.className = "img-edit";
@@ -637,6 +659,15 @@
         cb.textContent = "Copy photo";
         cb.addEventListener("click", function () { copyPhoto(m.image); });
         div.appendChild(cb);
+        // Title: ask the chat model for one short, catchy caption for
+        // this photo — from the photo's prompt, never from the image
+        // itself (the model is text-only). Works for Photo and Poster.
+        var tb = document.createElement("button");
+        tb.className = "img-edit";
+        tb.type = "button";
+        tb.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg><span>Title</span>';
+        tb.addEventListener("click", function () { generateTitle(m.prompt, m.kind); });
+        div.appendChild(tb);
         chatBox.appendChild(div);
         return;
       }
@@ -716,8 +747,8 @@
     render();
   }
 
-  function addImageMessage(dataUrl, prompt, model) {
-    histories[currentMode].push({ role: "assistant", content: "[Photo]", image: dataUrl, prompt: prompt || "", model: model || "flux" });
+  function addImageMessage(dataUrl, prompt, model, kind) {
+    histories[currentMode].push({ role: "assistant", content: "[Photo]", image: dataUrl, prompt: prompt || "", model: model || "flux", kind: kind || "photo" });
     saveHistory(currentMode);
     render();
   }
@@ -784,10 +815,15 @@
     var text = inputBox.value.trim();
     if (!text || busy) return;
     // PHOTO mode: every prompt becomes a photo — from any tab, no guessing.
+    // POSTER mode: every message becomes a Facebook ad poster.
     // VOICE mode: every message is spoken out loud — from any tab.
     // CHAT mode: Send always answers with text, never a photo or voice.
     if (composerMode === "photo") {
       generateImage(text);
+      return;
+    }
+    if (composerMode === "poster") {
+      generatePoster(text);
       return;
     }
     if (composerMode === "voice") {
@@ -871,6 +907,80 @@
       inputBox.value = prompt;
       autoResize();
       addMessage("assistant", "Photo failed: " + err.message + " Your prompt is back in the box — tap Generate photo again.");
+    }
+    setBusy(false);
+    inputBox.focus();
+  }
+
+  // Ad Poster (v4.6): turn the typed text into a Facebook ad poster,
+  // Canva style. The AI decides layout, font, colors and placement — the
+  // words on the poster stay exactly as the user wrote them. With a base
+  // photo (reference photo, or a photo being edited) the poster is built
+  // on that photo; without one it is drawn from scratch. The poster text
+  // comes ONLY from what the user typed — nothing is ever added to it.
+  async function generatePoster(text) {
+    text = (text || inputBox.value.trim());
+    if (!text) {
+      addMessage("assistant", "Write what the poster should say first — headline, offer, price, phone number...");
+      inputBox.focus();
+      return;
+    }
+    if (busy) return;
+    // A photo being edited wins over the reference face — the poster is
+    // built on that photo and keeps its subject.
+    var baseImage = editPhoto || refPhoto;
+    var isEdit = !!editPhoto;
+    inputBox.value = "";
+    autoResize();
+    addMessage("user", "Poster: " + text);
+    setBusy(true);
+    showTyping("Making your poster...");
+    try {
+      var res = await fetch("/api/poster", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text, image: baseImage || undefined, edit: isEdit || undefined }),
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      hideTyping();
+      addImageMessage(data.image, text, "poster", "poster");
+      // A poster edit builds on its result: the new poster becomes the
+      // edit source, so changes build on each other.
+      if (isEdit) setEditPhoto(data.image, "poster");
+    } catch (err) {
+      hideTyping();
+      inputBox.value = text;
+      autoResize();
+      addMessage("assistant", "Poster failed: " + err.message + " Your text is back in the box — tap Send again.");
+    }
+    setBusy(false);
+    inputBox.focus();
+  }
+
+  // Title (v4.6): one short, catchy caption for a generated photo or
+  // poster, written for a Facebook post/ad. The model is text-only, so
+  // it works from the photo's generation prompt (and the poster text) —
+  // the image itself is never sent. The caption comes back as a normal
+  // assistant message, with the usual Copy button.
+  async function generateTitle(prompt, kind) {
+    prompt = (prompt || "").trim();
+    if (!prompt || busy) return;
+    setBusy(true);
+    showTyping("Writing a title...");
+    try {
+      var res = await fetch("/api/title", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: prompt, kind: kind || "photo", model: loadChatModel() }),
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      hideTyping();
+      addMessage("assistant", data.title);
+    } catch (err) {
+      hideTyping();
+      addMessage("assistant", "Title failed: " + err.message + " Tap Title again to retry.");
     }
     setBusy(false);
     inputBox.focus();
@@ -1012,6 +1122,7 @@
   });
   if (chatModeBtn) chatModeBtn.addEventListener("click", function () { setComposerMode("chat"); inputBox.focus(); });
   if (photoModeBtn) photoModeBtn.addEventListener("click", function () { setComposerMode("photo"); inputBox.focus(); });
+  if (posterModeBtn) posterModeBtn.addEventListener("click", function () { setComposerMode("poster"); inputBox.focus(); });
   // Normal mode shortcut: tap "Scam Analysis" and a ready case form opens
   // right here in Normal mode — fill in the blanks and send.
   if (scamChip) {
@@ -1125,15 +1236,15 @@
 
   // Restore where he was: group + persona + composer. Migration from the
   // old layout: a saved "voice" composer opens the Voice group, a saved
-  // "photo" opens Normal + Photo.
+  // "photo" opens Normal + Photo, a saved "poster" opens Normal + Poster.
   var savedMode = loadMode();
   var savedComposer = loadComposerMode();
   if (savedMode === "voice" || savedComposer === "voice") {
     currentMode = "voice";
     composerMode = "voice";
-  } else if (savedComposer === "photo") {
+  } else if (savedComposer === "photo" || savedComposer === "poster") {
     currentMode = "normal";
-    composerMode = "photo";
+    composerMode = savedComposer;
   } else if (PRO_MODES.indexOf(savedMode) !== -1) {
     currentMode = savedMode;
     composerMode = "chat";
