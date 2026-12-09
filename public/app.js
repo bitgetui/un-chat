@@ -26,6 +26,7 @@
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     normal: { name: "Normal", subtitle: "Ask anything — or tap Photo or Poster to create", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Poster to make a Facebook ad poster — just tell me what you want in Bangla or English and I'll build it, then keep improving it until you like it. Upload a Reference photo to keep the same face in every photo." },
+    trading: { name: "Trading", subtitle: "Crypto trading — sotti kotha, live market", placeholder: "Trading niye jiges koro, ba mic a Bangla bolo...", hint: "Ami tomar crypto trading mentor. Mic button a tap kore Bangla bolo, ba likhe jiges koro. Ami live Binance Futures data dekhe sotti kotha bolbo — profit guarantee dibo na, risk soho sob bujhiye dibo, ar din a din tomake boro trader banabo." },
     voice: { name: "Voice", subtitle: "Write the text — I'll speak it out loud", placeholder: "Write the text to speak...", hint: "Write any text and tap Send — I'll speak it in the voice you pick below." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
@@ -457,6 +458,7 @@
   var LAST_NORMAL_KEY = "unchat-last-normal-composer";
   function currentGroup() {
     if (currentMode === "voice") return "voice";
+    if (currentMode === "trading") return "trading";
     if (PRO_MODES.indexOf(currentMode) !== -1) return "pro";
     return "normal";
   }
@@ -541,6 +543,8 @@
     if (posterModeBtn) posterModeBtn.classList.toggle("active", composerMode === "poster");
     // Quick actions: Normal (chat/photo/poster controls) + Voice (voice picker only).
     if (quickActions) quickActions.style.display = (group === "normal" || group === "voice") ? "" : "none";
+    var micBtn = document.getElementById("micBtn");
+    if (micBtn) micBtn.style.display = group === "trading" ? "" : "none";
     var isPhoto = group === "normal" && composerMode === "photo";
     var isChat = group === "normal" && composerMode === "chat";
     var isPoster = group === "normal" && composerMode === "poster";
@@ -562,7 +566,7 @@
     if (recordVoiceBtn) recordVoiceBtn.classList.toggle("has-ref", !!loadMyVoice());
     // Draft controls: Pro gets all three (I wrote in / Answer in / Improve);
     // Normal gets only "Answer in"; Voice gets none.
-    if (composerTop) composerTop.style.display = group === "voice" ? "none" : "";
+    if (composerTop) composerTop.style.display = (group === "voice" || group === "trading") ? "none" : "";
     if (inputLangWrap) inputLangWrap.style.display = group === "pro" ? "" : "none";
     if (answerLangWrap) answerLangWrap.style.display = group === "voice" ? "none" : "";
     if (improveBtn) improveBtn.style.display = group === "pro" ? "" : "none";
@@ -579,6 +583,9 @@
     } else if (group === "voice") {
       currentMode = "voice";
       composerMode = "voice";
+    } else if (group === "trading") {
+      currentMode = "trading";
+      composerMode = "chat";
     } else {
       currentMode = "normal";
       composerMode = loadLastNormalComposer();
@@ -867,6 +874,7 @@
       });
       hideTyping();
       addMessage("assistant", reply);
+      if (currentMode === "trading" && tradingVoiceReply) { tradingVoiceReply = false; speakTradingReply(reply); }
     } catch (err) {
       hideTyping();
       // Keep the message in the box so it is not lost — tap Send again.
@@ -877,6 +885,40 @@
     setBusy(false);
     inputBox.focus();
   }
+
+  var tradingVoiceReply = false;
+  function speakTradingReply(text) {
+    try {
+      if (!window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(String(text).slice(0, 900));
+      u.lang = "bn-BD";
+      var vs = window.speechSynthesis.getVoices() || [];
+      var bn = vs.filter(function (v) { return /^bn/i.test(v.lang || ""); })[0];
+      if (bn) u.voice = bn;
+      window.speechSynthesis.speak(u);
+    } catch (e) { /* ignore */ }
+  }
+  (function setupMic() {
+    var micBtn = document.getElementById("micBtn");
+    if (!micBtn) return;
+    micBtn.addEventListener("click", function () {
+      var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { addMessage("assistant", "Ei browser a voice kotha bola jabe na. Chrome browser use koro, ba likhe jiges koro."); return; }
+      var rec = new SR();
+      rec.lang = "bn-BD";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      micBtn.classList.add("active");
+      rec.onresult = function (ev) {
+        var t = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
+        if (t) { inputBox.value = t; tradingVoiceReply = true; sendMessage(); }
+      };
+      rec.onend = function () { micBtn.classList.remove("active"); };
+      rec.onerror = function () { micBtn.classList.remove("active"); };
+      try { rec.start(); } catch (e) { micBtn.classList.remove("active"); }
+    });
+  })();
 
   async function generateImage(prompt, model) {
     prompt = (prompt || inputBox.value.trim());
