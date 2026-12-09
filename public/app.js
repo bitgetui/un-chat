@@ -902,21 +902,58 @@
   (function setupMic() {
     var micBtn = document.getElementById("micBtn");
     if (!micBtn) return;
-    micBtn.addEventListener("click", function () {
+    var listening = false;
+    micBtn.addEventListener("click", async function () {
+      if (listening) return;
       var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { addMessage("assistant", "Ei browser a voice kotha bola jabe na. Chrome browser use koro, ba likhe jiges koro."); return; }
+      if (!SR) { addMessage("assistant", "Ei browser a voice kotha bola support kore na. Phone er Chrome browser a site ta khulo, tarpor mic button a tap koro. Likhleo hobe."); return; }
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach(function (t) { t.stop(); });
+        }
+      } catch (e) {
+        addMessage("assistant", "Mic permission dao nai. Browser er address bar er lock icon a tap kore Microphone Allow koro, tarpor abar mic button a tap koro.");
+        return;
+      }
       var rec = new SR();
       rec.lang = "bn-BD";
-      rec.interimResults = false;
+      rec.interimResults = true;
+      rec.continuous = false;
       rec.maxAlternatives = 1;
-      micBtn.classList.add("active");
+      var finalText = "";
+      rec.onstart = function () {
+        listening = true;
+        micBtn.classList.add("active");
+        inputBox.placeholder = "Sunchi... Bangla bolo";
+        inputBox.value = "";
+      };
       rec.onresult = function (ev) {
-        var t = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
+        var interim = "";
+        for (var i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
+          else interim += ev.results[i][0].transcript;
+        }
+        inputBox.value = finalText || interim;
+        autoResize();
+      };
+      rec.onerror = function (ev) {
+        listening = false;
+        micBtn.classList.remove("active");
+        var msg = "Voice sune nai. Abar mic button a tap kore bolo.";
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") msg = "Mic permission bondho aca. Browser settings a Microphone Allow koro, tarpor abar try koro.";
+        else if (ev.error === "no-speech") msg = "Kono kotha sune nai. Mic button a tap kore jore Bangla bolo.";
+        else if (ev.error === "network") msg = "Voice er jonno internet lagbe. Internet check kore abar try koro.";
+        addMessage("assistant", msg);
+      };
+      rec.onend = function () {
+        listening = false;
+        micBtn.classList.remove("active");
+        inputBox.placeholder = MODES.trading.placeholder;
+        var t = (finalText || inputBox.value || "").trim();
         if (t) { inputBox.value = t; tradingVoiceReply = true; sendMessage(); }
       };
-      rec.onend = function () { micBtn.classList.remove("active"); };
-      rec.onerror = function () { micBtn.classList.remove("active"); };
-      try { rec.start(); } catch (e) { micBtn.classList.remove("active"); }
+      try { rec.start(); } catch (e) { listening = false; micBtn.classList.remove("active"); addMessage("assistant", "Voice start hoi nai. Abar mic button a tap koro."); }
     });
   })();
 
@@ -1732,6 +1769,9 @@
   } else if (savedComposer === "photo" || savedComposer === "poster") {
     currentMode = "normal";
     composerMode = savedComposer;
+  } else if (savedMode === "trading") {
+    currentMode = "trading";
+    composerMode = "chat";
   } else if (PRO_MODES.indexOf(savedMode) !== -1) {
     currentMode = savedMode;
     composerMode = "chat";
