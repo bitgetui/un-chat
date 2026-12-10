@@ -29,6 +29,10 @@ function resolveApiKey() {
 }
 const CHUTES_API_KEY = resolveApiKey();
 const CHUTES_URL = "https://llm.chutes.ai/v1/chat/completions";
+// Site-wide password: the whole website is gated behind it (same
+// password as the hidden option). Checked server-side on every
+// /api/* request except the auth check itself.
+const SITE_PASSWORD = "00x";
 // Uncensored chat models — the user picks one in the app. GLM is the
 // default (fastest + cheapest) AND the strongest on SWE-bench Verified
 // (92–95%); DeepSeek is second (81–85%).
@@ -804,6 +808,19 @@ function readBody(req) {
 // ---------------------------------------------------------------------------
 const server = http.createServer(async (req, res) => {
   try {
+    const reqPath = req.url.split("?")[0];
+    // Site-wide password gate: /api/auth (and its old /api/hidden-auth
+    // alias) only checks the password; every other /api/* endpoint
+    // requires it in the x-site-password header.
+    if (req.method === "POST" && (reqPath === "/api/auth" || reqPath === "/api/hidden-auth")) {
+      let payload;
+      try { payload = JSON.parse(await readBody(req)); } catch { return sendJson(res, 400, { error: "Invalid JSON body." }); }
+      if (payload.password !== SITE_PASSWORD) return sendJson(res, 401, { error: "Wrong password." });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (reqPath.startsWith("/api/") && req.headers["x-site-password"] !== SITE_PASSWORD) {
+      return sendJson(res, 401, { error: "Wrong password." });
+    }
     if (req.method === "GET" && req.url.split("?")[0] === "/api/health") {
       // The health check names the default model by its Ishan name only —
       // the original model names are never shown anywhere.
@@ -1120,13 +1137,6 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (req.method === "POST" && req.url.split("?")[0] === "/api/hidden-auth") {
-      let payload;
-      try { payload = JSON.parse(await readBody(req)); } catch { return sendJson(res, 400, { error: "Invalid JSON body." }); }
-      if (payload.password !== "00x") return sendJson(res, 401, { error: "Wrong password." });
-      return sendJson(res, 200, { ok: true });
-    }
-
     if (req.method === "POST" && req.url.split("?")[0] === "/api/chat") {
       let payload;
       try {
@@ -1136,7 +1146,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const mode = typeof payload.mode === "string" && MODES[payload.mode] ? payload.mode : "normal";
-      if (mode === "hidden" && payload.password !== "00x") {
+      if (mode === "hidden" && payload.password !== SITE_PASSWORD) {
         return sendJson(res, 401, { error: "Wrong password." });
       }
       if (!CHUTES_API_KEY) {
