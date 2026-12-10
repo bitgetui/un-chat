@@ -446,7 +446,16 @@
   var translateRow = document.getElementById("translateRow");
 
   var currentMode = "lawyer";
-  var hiddenPassword = ""; // memory only — never saved, server checks it
+  // Site-wide password gate: the whole website needs the password
+  // first. Kept in sessionStorage only (this tab/session), never
+  // localStorage; the server checks it on every /api/* call.
+  var SITE_PASSWORD_KEY = "unchat-site-password";
+  var sitePassword = "";
+  try { sitePassword = sessionStorage.getItem(SITE_PASSWORD_KEY) || ""; } catch (e) { /* ignore */ }
+  var hiddenPassword = sitePassword; // same password opens the hidden option
+  function authHeaders() {
+    return { "Content-Type": "application/json", "X-Site-Password": sitePassword };
+  }
   var language = "en";
   var inputLanguage = "auto"; // Auto: detect the language of each message
   var busy = false;
@@ -580,19 +589,7 @@
   // Switch to a group: Professional remembers the last pro persona,
   // Normal remembers Chat or Photo, Voice is always Voice.
   async function switchGroup(group) {
-    if (group === "hidden" && !hiddenPassword) {
-      var entered = prompt("পাসওয়ার্ড দিন:");
-      if (!entered) return;
-      try {
-        var authRes = await fetch("/api/hidden-auth", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password: entered }),
-        });
-        if (!authRes.ok) { showToast("ভুল পাসওয়ার্ড"); return; }
-        hiddenPassword = entered;
-      } catch (e) { showToast("ভুল পাসওয়ার্ড"); return; }
-    }
+    if (group === "hidden" && !sitePassword) { showSiteGate(); return; }
     if (group === "pro") {
       currentMode = loadLastPro();
       composerMode = "chat";
@@ -834,7 +831,7 @@
     try {
       var res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify(payload),
       });
       var data = await res.json().catch(function () { return {}; });
@@ -1029,7 +1026,7 @@
     try {
       var res = await fetch("/api/image", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ prompt: prompt, model: model, image: editImage || undefined, edit: isEdit || undefined }),
       });
       var data = await res.json().catch(function () { return {}; });
@@ -1111,7 +1108,7 @@
       // never leave the UI stuck busy with no message.
       var res = await fetchWithTimeout("/api/poster-agent", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ text: text, image: baseImage || undefined, prev: prev || undefined }),
       }, 200000, "The poster service took too long to respond.");
       var data = await res.json().catch(function () { return {}; });
@@ -1257,7 +1254,7 @@
     try {
       var res = await fetch("/api/translate-poster", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ fields: m.poster.fields, target: target }),
       });
       var data = await res.json().catch(function () { return {}; });
@@ -1281,7 +1278,7 @@
     try {
       var res = await fetchWithTimeout("/api/poster", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ text: m.prompt }),
       }, 200000, "The poster service took too long to respond.");
       var data = await res.json().catch(function () { return {}; });
@@ -1530,7 +1527,7 @@
     try {
       var res = await fetch("/api/title", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ prompt: prompt, kind: kind || "photo", model: loadChatModel() }),
       });
       var data = await res.json().catch(function () { return {}; });
@@ -1594,7 +1591,7 @@
     try {
       var res = await fetch("/api/voice", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ text: text, voice: voice, refAudio: refAudio || undefined }),
       });
       var data = await res.json().catch(function () { return {}; });
@@ -1809,7 +1806,7 @@
     currentMode = "normal";
     composerMode = savedComposer;
   } else if (savedMode === "hidden") {
-    currentMode = "normal";
+    currentMode = "hidden";
     composerMode = "chat";
   } else if (savedMode === "trading") {
     currentMode = "trading";
@@ -1826,4 +1823,67 @@
   refreshUI();
   updateRefPhotoUI();
   render();
+
+  // --- Site-wide password gate ---
+  var siteGate = document.getElementById("siteGate");
+  var siteGateInput = document.getElementById("siteGateInput");
+  var siteGateBtn = document.getElementById("siteGateBtn");
+  var siteGateError = document.getElementById("siteGateError");
+  function showSiteGate() {
+    if (siteGate) siteGate.classList.remove("hidden");
+    if (siteGateInput) setTimeout(function () { siteGateInput.focus(); }, 50);
+  }
+  function hideSiteGate() {
+    if (siteGate) siteGate.classList.add("hidden");
+  }
+  async function checkSitePassword(candidate) {
+    var res = await fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: candidate }),
+    });
+    return res.ok;
+  }
+  async function submitSiteGate() {
+    var entered = siteGateInput ? siteGateInput.value : "";
+    if (!entered) { if (siteGateError) siteGateError.textContent = "Password dow"; return; }
+    if (siteGateBtn) siteGateBtn.disabled = true;
+    if (siteGateError) siteGateError.textContent = "";
+    try {
+      if (await checkSitePassword(entered)) {
+        sitePassword = entered;
+        hiddenPassword = entered;
+        try { sessionStorage.setItem(SITE_PASSWORD_KEY, entered); } catch (e) { /* ignore */ }
+        if (siteGateInput) siteGateInput.value = "";
+        hideSiteGate();
+        refreshUI();
+        render();
+        inputBox.focus();
+      } else {
+        if (siteGateError) siteGateError.textContent = "Vul password";
+        if (siteGateInput) { siteGateInput.value = ""; siteGateInput.focus(); }
+      }
+    } catch (e) {
+      if (siteGateError) siteGateError.textContent = "Server a problem, abr try koro";
+    }
+    if (siteGateBtn) siteGateBtn.disabled = false;
+  }
+  if (siteGateBtn) siteGateBtn.addEventListener("click", submitSiteGate);
+  if (siteGateInput) siteGateInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); submitSiteGate(); }
+  });
+  // On load: a password saved for this session is re-checked with the
+  // server; only then does the gate open. Otherwise it stays up.
+  if (sitePassword) {
+    checkSitePassword(sitePassword).then(function (ok) {
+      if (ok) { hiddenPassword = sitePassword; hideSiteGate(); }
+      else {
+        sitePassword = ""; hiddenPassword = "";
+        try { sessionStorage.removeItem(SITE_PASSWORD_KEY); } catch (e) { /* ignore */ }
+        showSiteGate();
+      }
+    }).catch(function () { showSiteGate(); });
+  } else {
+    showSiteGate();
+  }
 })();

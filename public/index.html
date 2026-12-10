@@ -7,9 +7,21 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=4.10.0">
+<link rel="stylesheet" href="styles.css?v=4.11.0">
 </head>
 <body>
+<div id="siteGate" class="site-gate" role="dialog" aria-modal="true" aria-label="Password">
+  <div class="site-gate-card">
+    <div class="site-gate-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+    </div>
+    <h1>unishanchat</h1>
+    <p>Password dow, tarpor website open hoba</p>
+    <input id="siteGateInput" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
+    <button id="siteGateBtn" type="button">Open</button>
+    <div id="siteGateError" class="site-gate-error" role="alert"></div>
+  </div>
+</div>
 <div class="app">
   <header class="glass header">
     <div class="brand">
@@ -191,7 +203,7 @@
   </footer>
 </div>
 <div id="toast" class="toast" role="status"></div>
-<script src="poster.js?v=4.10.0"></script>
-<script src="app.js?v=4.10.0"></script>
+<script src="poster.js?v=4.11.0"></script>
+<script src="app.js?v=4.11.0"></script>
 </body>
 </html>
