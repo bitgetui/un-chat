@@ -27,6 +27,7 @@
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     normal: { name: "Normal", subtitle: "Ask anything — or tap Photo or Poster to create", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Poster to make a Facebook ad poster — just tell me what you want in Bangla or English and I'll build it, then keep improving it until you like it. Upload a Reference photo to keep the same face in every photo." },
     trading: { name: "Trading", subtitle: "Crypto trading — sotti kotha, live market", placeholder: "Trading niye jiges koro, ba mic a Bangla bolo...", hint: "Ami tomar crypto trading mentor. Mic button a tap kore Bangla bolo, ba likhe jiges koro. Ami live Binance Futures data dekhe sotti kotha bolbo — profit guarantee dibo na, risk soho sob bujhiye dibo, ar din a din tomake boro trader banabo." },
+    hidden: { name: "গোপন", subtitle: "গোপন ক্রিপ্টো গভীর বিশ্লেষণ — লাইভ ডেটা", placeholder: "ক্রিপ্টো ট্রেডিং নিয়ে প্রশ্ন লিখুন...", hint: "এটি গোপন ক্রিপ্টো গভীর বিশ্লেষণের জায়গা। লাইভ বাজার ডেটা দেখে গভীর বিশ্লেষণ, কম আলোচিত বিষয় আর ঝুঁকিসহ সত্য কথা বাংলায় বুঝিয়ে দেওয়া হবে। লাভের কোনো গ্যারান্টি নেই।" },
     voice: { name: "Voice", subtitle: "Write the text — I'll speak it out loud", placeholder: "Write the text to speak...", hint: "Write any text and tap Send — I'll speak it in the voice you pick below." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
@@ -445,6 +446,7 @@
   var translateRow = document.getElementById("translateRow");
 
   var currentMode = "lawyer";
+  var hiddenPassword = ""; // memory only — never saved, server checks it
   var language = "en";
   var inputLanguage = "auto"; // Auto: detect the language of each message
   var busy = false;
@@ -459,6 +461,7 @@
   function currentGroup() {
     if (currentMode === "voice") return "voice";
     if (currentMode === "trading") return "trading";
+    if (currentMode === "hidden") return "hidden";
     if (PRO_MODES.indexOf(currentMode) !== -1) return "pro";
     return "normal";
   }
@@ -544,7 +547,7 @@
     // Quick actions: Normal (chat/photo/poster controls) + Voice (voice picker only).
     if (quickActions) quickActions.style.display = (group === "normal" || group === "voice") ? "" : "none";
     var micBtn = document.getElementById("micBtn");
-    if (micBtn) micBtn.style.display = group === "trading" ? "" : "none";
+    if (micBtn) micBtn.style.display = (group === "trading" || group === "hidden") ? "" : "none";
     var isPhoto = group === "normal" && composerMode === "photo";
     var isChat = group === "normal" && composerMode === "chat";
     var isPoster = group === "normal" && composerMode === "poster";
@@ -566,17 +569,30 @@
     if (recordVoiceBtn) recordVoiceBtn.classList.toggle("has-ref", !!loadMyVoice());
     // Draft controls: Pro gets all three (I wrote in / Answer in / Improve);
     // Normal gets only "Answer in"; Voice gets none.
-    if (composerTop) composerTop.style.display = (group === "voice" || group === "trading") ? "none" : "";
+    if (composerTop) composerTop.style.display = (group === "voice" || group === "trading" || group === "hidden") ? "none" : "";
     if (inputLangWrap) inputLangWrap.style.display = group === "pro" ? "" : "none";
     if (answerLangWrap) answerLangWrap.style.display = group === "voice" ? "none" : "";
     if (improveBtn) improveBtn.style.display = group === "pro" ? "" : "none";
     // Translate row: everywhere except Voice (there is no text to translate).
-    if (translateRow) translateRow.style.display = group === "voice" ? "none" : "";
+    if (translateRow) translateRow.style.display = (group === "voice" || group === "hidden") ? "none" : "";
   }
 
   // Switch to a group: Professional remembers the last pro persona,
   // Normal remembers Chat or Photo, Voice is always Voice.
-  function switchGroup(group) {
+  async function switchGroup(group) {
+    if (group === "hidden" && !hiddenPassword) {
+      var entered = prompt("পাসওয়ার্ড দিন:");
+      if (!entered) return;
+      try {
+        var authRes = await fetch("/api/hidden-auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: entered }),
+        });
+        if (!authRes.ok) { showToast("ভুল পাসওয়ার্ড"); return; }
+        hiddenPassword = entered;
+      } catch (e) { showToast("ভুল পাসওয়ার্ড"); return; }
+    }
     if (group === "pro") {
       currentMode = loadLastPro();
       composerMode = "chat";
@@ -585,6 +601,9 @@
       composerMode = "voice";
     } else if (group === "trading") {
       currentMode = "trading";
+      composerMode = "chat";
+    } else if (group === "hidden") {
+      currentMode = "hidden";
       composerMode = "chat";
     } else {
       currentMode = "normal";
@@ -713,6 +732,14 @@
       if (m.tag) html += '<span class="tag">' + escapeHtml(m.tag) + "</span>";
       html += escapeHtml(m.content);
       div.innerHTML = html;
+      if (m.role === "assistant" && currentMode === "hidden") {
+        var listenBtn = document.createElement("button");
+        listenBtn.className = "copy-btn voice-listen-btn";
+        listenBtn.type = "button";
+        listenBtn.textContent = "🔊 ভয়েসে শুনুন";
+        listenBtn.addEventListener("click", function () { speakBanglaText(m.content, listenBtn); });
+        div.appendChild(listenBtn);
+      }
       if (m.role === "assistant") {
         var copyBtn = document.createElement("button");
         copyBtn.className = "copy-btn";
@@ -803,6 +830,7 @@
   async function postChat(payload, retried) {
     // The uncensored chat model the user picked (default Ishan Pro Max).
     if (!payload.model) payload.model = loadChatModel();
+    if (payload.mode === "hidden") payload.password = hiddenPassword;
     try {
       var res = await fetch("/api/chat", {
         method: "POST",
@@ -859,7 +887,7 @@
     autoResize();
     addMessage("user", text);
     setBusy(true);
-    showTyping();
+    showTyping(currentMode === "hidden" ? "গভীর বিশ্লেষণ হচ্ছে..." : undefined);
     try {
       // "I wrote in" is Auto — detect the language of THIS message.
       var wroteIn = inputLanguage === "auto" ? detectInputLanguage(text) : inputLanguage;
@@ -880,25 +908,36 @@
       // Keep the message in the box so it is not lost — tap Send again.
       inputBox.value = text;
       autoResize();
-      addMessage("assistant", "Sorry, something went wrong: " + err.message + " Your message is back in the box — tap Send again.");
+      addMessage("assistant", currentMode === "hidden" ? "দুঃখিত, কিছু ভুল হয়েছে। আপনার লেখা আবার বাক্সে দেওয়া হয়েছে — আবার পাঠান।" : "Sorry, something went wrong: " + err.message + " Your message is back in the box — tap Send again.");
     }
     setBusy(false);
     inputBox.focus();
   }
 
   var tradingVoiceReply = false;
-  function speakTradingReply(text) {
+  function speakBanglaText(text, btn) {
     try {
-      if (!window.speechSynthesis) return;
-      window.speechSynthesis.cancel();
-      var u = new SpeechSynthesisUtterance(String(text).slice(0, 900));
-      u.lang = "bn-BD";
+      if (!window.speechSynthesis) { showToast("এই ব্রাউজারে ভয়েস চলবে না — Chrome ব্যবহার করুন"); return; }
+      if (window.speechSynthesis.speaking) {
+        window.speechSynthesis.cancel();
+        if (btn) btn.textContent = "🔊 ভয়েসে শুনুন";
+        return;
+      }
+      var clean = String(text).replace(/[#*_`>]/g, " ").replace(/\s+/g, " ").trim();
+      var chunks = clean.match(/[^।.!?]+[।.!?]?/g) || [clean];
       var vs = window.speechSynthesis.getVoices() || [];
       var bn = vs.filter(function (v) { return /^bn/i.test(v.lang || ""); })[0];
-      if (bn) u.voice = bn;
-      window.speechSynthesis.speak(u);
+      if (btn) btn.textContent = "⏹ থামান";
+      chunks.forEach(function (chunk, i) {
+        var u = new SpeechSynthesisUtterance(chunk.trim().slice(0, 900));
+        u.lang = "bn-BD";
+        if (bn) u.voice = bn;
+        if (i === chunks.length - 1) u.onend = function () { if (btn) btn.textContent = "🔊 ভয়েসে শুনুন"; };
+        window.speechSynthesis.speak(u);
+      });
     } catch (e) { /* ignore */ }
   }
+  function speakTradingReply(text) { speakBanglaText(text); }
   (function setupMic() {
     var micBtn = document.getElementById("micBtn");
     if (!micBtn) return;
@@ -949,7 +988,7 @@
       rec.onend = function () {
         listening = false;
         micBtn.classList.remove("active");
-        inputBox.placeholder = MODES.trading.placeholder;
+        inputBox.placeholder = MODES[currentMode].placeholder;
         var t = (finalText || inputBox.value || "").trim();
         if (t) { inputBox.value = t; tradingVoiceReply = true; sendMessage(); }
       };
@@ -1769,6 +1808,9 @@
   } else if (savedComposer === "photo" || savedComposer === "poster") {
     currentMode = "normal";
     composerMode = savedComposer;
+  } else if (savedMode === "hidden") {
+    currentMode = "normal";
+    composerMode = "chat";
   } else if (savedMode === "trading") {
     currentMode = "trading";
     composerMode = "chat";
