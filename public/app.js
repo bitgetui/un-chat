@@ -1242,7 +1242,7 @@
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ prompt: prompt, model: model, image: editImage || undefined, edit: isEdit || undefined }),
-      }, 420000, "Photo model onek slow — abar Generate photo tap koro.");
+      }, 185000, "Photo model onek slow — abar Generate photo tap koro.");
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
       photoTimers.forEach(clearTimeout);
