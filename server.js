@@ -497,8 +497,8 @@ const EDIT_PROVIDERS = [
   {
     label: "Qwen Image Edit",
     url: EDIT_URL,
-    timeoutMs: 120000,
-    retries: 2, // extra tries on 503/502/429 (cold start asks for a machine)
+    timeoutMs: 70000,
+    retries: 0, // ONE attempt only — retries blew past Render's request limit
     build: (prompt, imageB64) => ({
       prompt,
       image_b64s: [imageB64],
@@ -511,8 +511,8 @@ const EDIT_PROVIDERS = [
   {
     label: "Hunyuan Image 3",
     url: "https://vonkaiser-hunyuan-image-3-tee.chutes.ai/edit",
-    timeoutMs: 290000, // measured slow (~270s) in UnCode testing
-    retries: 1,
+    timeoutMs: 70000, // hard cap; slow Hunyuan must not hold the request open
+    retries: 0,
     build: (prompt, imageB64) => ({
       prompt,
       image_b64: imageB64,
@@ -538,7 +538,9 @@ async function expandPhotoPrompt(shortPrompt) {
       { role: "system", content: system },
       { role: "user", content: shortPrompt },
     ],
-    300
+    300,
+    undefined,
+    20000 // firm cap — expansion must not eat the edit time budget
   );
   const clean = (reply || "").trim().replace(/^["']|["']$/g, "");
   return clean || shortPrompt;
@@ -580,12 +582,18 @@ export async function callEdit(prompt, imageB64, deps = {}) {
   const fetchImpl = deps.fetchImpl || fetch;
   const sleepImpl = deps.sleepImpl || sleep;
   const providers = deps.providers || EDIT_PROVIDERS;
+  // Total edit budget well under Render's request limit (~271s live test
+  // got the connection closed with no response): Qwen <=70s + Hunyuan
+  // <=70s, hard deadline 145s, then a clear 503 instead of hanging.
+  const deadline = Date.now() + (deps.deadlineMs || 145000);
   let sawUnavailable = false;
   let lastErr = null;
   for (const provider of providers) {
     for (let attempt = 0; attempt <= provider.retries; attempt++) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 50) { sawUnavailable = true; break; }
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), provider.timeoutMs);
+      const timer = setTimeout(() => controller.abort(), Math.min(provider.timeoutMs, remaining));
       try {
         const res = await fetchImpl(provider.url, {
           method: "POST",
@@ -612,7 +620,7 @@ export async function callEdit(prompt, imageB64, deps = {}) {
         return buf;
       } catch (e) {
         lastErr = e;
-        if (e && e.unavailable) sawUnavailable = true;
+        if (e && (e.unavailable || e.name === "AbortError")) sawUnavailable = true;
         const retryable = e && (e.unavailable || e.name === "AbortError");
         if (retryable && attempt < provider.retries) {
           await sleepImpl(4000 * (attempt + 1));
