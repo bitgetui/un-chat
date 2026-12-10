@@ -504,3 +504,112 @@ body {
 }
 .site-gate-card button:disabled { opacity: 0.6; cursor: default; }
 .site-gate-error { min-height: 20px; margin-top: 10px; font-size: 14px; color: #c0392b; }
+
+/* v4.12 — mobile-app shell: no zoom, full-height, safe areas, strong UI */
+html {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button, select, input, textarea, a { touch-action: manipulation; }
+button, .mode-btn, .sub-btn, .toggle-btn, .quick-chip {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.app {
+  height: 100dvh;
+  max-height: 100dvh;
+  width: 100%;
+  padding:
+    max(10px, env(safe-area-inset-top))
+    max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+  overflow: hidden;
+}
+.header, .modes, .sub-tabs, .translate-row, .composer { flex: none; }
+.chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.chat::-webkit-scrollbar { display: none; }
+
+/* All five groups in one app-style tab bar — no wrapping rows. */
+.modes { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+.mode-btn {
+  flex-direction: column;
+  gap: 3px;
+  min-height: 48px;
+  padding: 7px 2px 6px;
+  border-radius: 16px;
+  line-height: 1.1;
+}
+.mode-btn span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+}
+.mode-btn.active, .sub-btn.active, .toggle-btn.active {
+  background: linear-gradient(135deg, #007aff, #5856d6);
+  border-color: transparent;
+  box-shadow: 0 6px 18px rgba(0, 122, 255, 0.35);
+}
+.mode-btn:active, .sub-btn:active, .toggle-btn:active,
+.quick-chip:active, .send-btn:active, .icon-btn:active { transform: scale(0.97); }
+
+/* 16px form text stops iOS Safari auto-zooming on focus. */
+#inputBox, .site-gate-card input,
+.poster-editor input[type="text"], .poster-editor textarea { font-size: 16px; }
+select, .quick-select, .lang-picker select { font-size: 16px; }
+.composer {
+  border-radius: 24px;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+#inputBox { border-radius: 18px; min-height: 44px; }
+.send-btn { width: 44px; height: 44px; }
+.msg { border-radius: 20px; box-shadow: 0 4px 18px rgba(31, 38, 135, 0.08); }
+.msg.user { background: linear-gradient(135deg, #007aff, #5856d6); }
+.site-gate {
+  height: 100dvh;
+  padding:
+    max(20px, env(safe-area-inset-top))
+    max(20px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+.site-gate-card { border-radius: 26px; }
+.site-gate-card button { min-height: 50px; border-radius: 16px; }
+@media (max-width: 560px) {
+  .app {
+    padding:
+      max(8px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+    gap: 7px;
+  }
+  .mode-btn span { font-size: 9.5px; }
+  .msg { font-size: 14px; }
+}
