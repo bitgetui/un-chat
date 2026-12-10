@@ -1183,7 +1183,7 @@ const server = http.createServer(async (req, res) => {
 
       let system = buildSystemPrompt({ mode, language, action, inputLanguage });
       if (mode === "trading" || mode === "hidden") system += await liveMarketSnapshot(mode === "hidden");
-      const maxTokens = PRO_MODES.includes(mode) ? 2000 : 3000;
+      const maxTokens = PRO_MODES.includes(mode) ? 2000 : (mode === "hidden" ? 1400 : 3000);
       const reply = await chatWithRetry(system, userMessages, maxTokens, chatModelId);
       return sendJson(res, 200, { reply, model: chatModel });
     }
