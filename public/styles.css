@@ -613,3 +613,21 @@ select, .quick-select, .lang-picker select { font-size: 16px; }
   .mode-btn span { font-size: 9.5px; }
   .msg { font-size: 14px; }
 }
+
+/* Live working status + streaming answer (v4.13.0) */
+.msg.typing { font-style: normal; }
+.live-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent); margin-right: 7px; vertical-align: 1px;
+  animation: livePulse 1s ease-in-out infinite;
+}
+@keyframes livePulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.75); } }
+.live-current { font-weight: 700; color: var(--text, inherit); }
+.live-steps {
+  display: block; margin-top: 5px; font-size: 12px; line-height: 1.55;
+  color: var(--muted); font-style: normal;
+}
+.msg.streaming::after {
+  content: "▍"; color: var(--accent);
+  animation: livePulse 0.9s steps(1) infinite;
+}

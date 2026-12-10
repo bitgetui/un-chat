@@ -824,40 +824,204 @@
     translateRow.querySelectorAll("button").forEach(function (b) { b.disabled = on; });
   }
 
+  // --- Live working status: step-by-step + elapsed seconds, so the user
+  // can SEE the model is working instead of staring at a frozen bubble.
+  var typingState = null;
+  function statusLabel(step) {
+    var bn = currentMode === "hidden";
+    var labels = bn ? {
+      start: "অনুরোধ পাঠানো হচ্ছে",
+      "live-data": "লাইভ ডেটা নিচ্ছে",
+      thinking: "মডেল ভাবছে",
+      writing: "উত্তর লিখছে",
+      retry: "মডেল ধীর/ব্যর্থ — আবার চেষ্টা করছে",
+      fallback: "অন্য মডেল দিয়ে আবার চেষ্টা করছে",
+    } : {
+      start: "Request pathano hocche",
+      "live-data": "Live data nicche",
+      thinking: "Model bhabche",
+      writing: "Answer likhche",
+      retry: "Model slow/fail — abar try kortace",
+      fallback: "Onno model diya abar try kortace",
+    };
+    return labels[step] || step;
+  }
+  function renderTyping() {
+    if (!typingState) return;
+    var t = document.getElementById("typingBubble");
+    if (!t) return;
+    var secs = Math.floor((Date.now() - typingState.startedAt) / 1000);
+    var html = '<span class="live-dot"></span><span class="live-current">' +
+      escapeHtml(typingState.current) + "… " + secs + "s</span>";
+    if (typingState.steps.length) {
+      html += '<span class="live-steps">' + typingState.steps.map(function (step) {
+        return "✓ " + escapeHtml(step);
+      }).join("<br>") + "</span>";
+    }
+    t.innerHTML = html;
+  }
+  function setTypingStatus(step) {
+    if (!typingState) return;
+    var label = statusLabel(step);
+    if (typingState.current && typingState.current !== label &&
+        typingState.steps.indexOf(typingState.current) === -1) {
+      typingState.steps.push(typingState.current);
+    }
+    typingState.current = label;
+    renderTyping();
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
   function showTyping(text) {
+    hideTyping();
     var div = document.createElement("div");
     div.className = "msg ai typing";
     div.id = "typingBubble";
-    div.textContent = text || "Thinking...";
     chatBox.appendChild(div);
+    typingState = {
+      startedAt: Date.now(),
+      current: text || statusLabel("thinking"),
+      steps: [],
+      timer: setInterval(renderTyping, 1000),
+    };
+    renderTyping();
     chatBox.scrollTop = chatBox.scrollHeight;
   }
-
   function hideTyping() {
+    if (typingState) { clearInterval(typingState.timer); typingState = null; }
     var t = document.getElementById("typingBubble");
     if (t) t.remove();
   }
 
-  async function postChat(payload, retried) {
+  // --- Streaming answer bubble: tokens appear live as they arrive.
+  function ensureStreamBubble() {
+    var div = document.getElementById("streamBubble");
+    if (div) return div;
+    div = document.createElement("div");
+    div.className = "msg ai streaming";
+    div.id = "streamBubble";
+    var t = document.getElementById("typingBubble");
+    if (t) chatBox.insertBefore(div, t); else chatBox.appendChild(div);
+    return div;
+  }
+  function appendStreamToken(text) {
+    var div = ensureStreamBubble();
+    div.textContent += text;
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
+  function resetStreamBubble() {
+    var div = document.getElementById("streamBubble");
+    if (div) div.textContent = "";
+  }
+  function removeStreamBubble() {
+    var div = document.getElementById("streamBubble");
+    if (div) div.remove();
+  }
+
+  async function postChat(payload, retried, hooks) {
+    hooks = hooks || {};
     // The uncensored chat model the user picked (default Ishan Pro Max).
     if (!payload.model) payload.model = loadChatModel();
     if (payload.mode === "hidden") payload.password = hiddenPassword;
+    if (payload.stream === undefined) payload.stream = true;
+    var partial = "";
     try {
-      var res = await fetch("/api/chat", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify(payload),
-      });
-      var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
-      return data.reply;
-    } catch (err) {
-      // One automatic retry: a single failed request (sleepy server, brief
-      // API hiccup) should not look like the chat stopped working.
-      if (!retried) {
-        await new Promise(function (resolve) { setTimeout(resolve, 1500); });
-        return postChat(payload, true);
+      var controller = window.AbortController ? new AbortController() : null;
+      var timedOut = false;
+      var timer = controller ? setTimeout(function () {
+        timedOut = true;
+        controller.abort();
+      }, 210000) : null;
+      var res;
+      try {
+        res = await fetch("/api/chat", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify(payload),
+          signal: controller ? controller.signal : undefined,
+        });
+      } finally {
+        if (timer && !res) clearTimeout(timer);
       }
+      var contentType = (res.headers && res.headers.get("content-type")) || "";
+      if (!res.ok || contentType.indexOf("text/event-stream") === -1 || !res.body || !res.body.getReader) {
+        if (timer) clearTimeout(timer);
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          var httpErr = new Error(data.error || ("Request failed (" + res.status + ")"));
+          if (res.status === 401) httpErr.noRetry = true;
+          throw httpErr;
+        }
+        return data.reply;
+      }
+      // Read the SSE stream: status steps + answer tokens, live.
+      var reader = res.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      var finalReply = null;
+      var serverError = null;
+      function handleEvent(raw) {
+        var ev;
+        try { ev = JSON.parse(raw); } catch (e) { return; }
+        if (ev.type === "status") {
+          if (hooks.onStatus) hooks.onStatus(ev.step);
+        } else if (ev.type === "token") {
+          partial += ev.text || "";
+          if (hooks.onToken) hooks.onToken(ev.text || "");
+        } else if (ev.type === "reset") {
+          partial = "";
+          if (hooks.onReset) hooks.onReset();
+        } else if (ev.type === "done") {
+          finalReply = ev.reply || partial;
+        } else if (ev.type === "error") {
+          serverError = new Error(ev.error || "Model failed");
+          serverError.noRetry = true; // server already tried the fallback model
+          serverError.partial = partial;
+        }
+      }
+      try {
+        for (;;) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var idx;
+          while ((idx = buffer.indexOf("\n")) !== -1) {
+            var line = buffer.slice(0, idx).replace(/\r$/, "");
+            buffer = buffer.slice(idx + 1);
+            if (line.indexOf("data:") === 0) handleEvent(line.slice(5).trim());
+          }
+        }
+      } catch (readErr) {
+        if (timedOut) {
+          var timeoutErr = new Error("timeout");
+          timeoutErr.isTimeout = true;
+          timeoutErr.noRetry = true;
+          timeoutErr.partial = partial;
+          throw timeoutErr;
+        }
+        throw readErr;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      if (serverError) throw serverError;
+      if (finalReply === null) {
+        // Stream dropped before the final answer — fall back below.
+        var dropErr = new Error("Stream dropped");
+        dropErr.partial = partial;
+        throw dropErr;
+      }
+      return finalReply;
+    } catch (err) {
+      // Streaming failed mid-way: one fallback to a normal full reply so
+      // the answer is never lost. Server errors already used the fallback
+      // model, and a client timeout must not start another long wait.
+      if (!retried && !err.noRetry) {
+        if (hooks.onStatus) hooks.onStatus("retry");
+        if (hooks.onReset) hooks.onReset();
+        await new Promise(function (resolve) { setTimeout(resolve, 1000); });
+        var retryPayload = Object.assign({}, payload, { stream: false });
+        return postChat(retryPayload, true, hooks);
+      }
+      if (!err.partial && partial) err.partial = partial;
       throw err;
     }
   }
@@ -898,7 +1062,8 @@
     autoResize();
     addMessage("user", text);
     setBusy(true);
-    showTyping(currentMode === "hidden" ? "গভীর বিশ্লেষণ হচ্ছে..." : undefined);
+    showTyping();
+    setTypingStatus("start");
     try {
       // "I wrote in" is Auto — detect the language of THIS message.
       var wroteIn = inputLanguage === "auto" ? detectInputLanguage(text) : inputLanguage;
@@ -910,16 +1075,34 @@
         messages: histories[currentMode].map(function (m) {
           return { role: m.role, content: m.content };
         }),
+      }, false, {
+        onStatus: setTypingStatus,
+        onToken: appendStreamToken,
+        onReset: resetStreamBubble,
       });
       hideTyping();
+      removeStreamBubble();
       addMessage("assistant", reply);
       if (currentMode === "trading" && tradingVoiceReply) { tradingVoiceReply = false; speakTradingReply(reply); }
     } catch (err) {
       hideTyping();
+      removeStreamBubble();
       // Keep the message in the box so it is not lost — tap Send again.
       inputBox.value = text;
       autoResize();
-      addMessage("assistant", currentMode === "hidden" ? "দুঃখিত, কিছু ভুল হয়েছে। আপনার লেখা আবার বাক্সে দেওয়া হয়েছে — আবার পাঠান।" : "Sorry, something went wrong: " + err.message + " Your message is back in the box — tap Send again.");
+      var partialText = (err.partial || "").trim();
+      if (partialText) {
+        // Never lose a partial answer.
+        addMessage("assistant", partialText + (currentMode === "hidden"
+          ? "\n\n[উত্তর মাঝখানে থেমে গেছে — আবার পাঠালে পুরোটা আসবে]"
+          : "\n\n[Answer majhkhane theme gaca — abar pathale purata asba]"));
+      } else if (err.isTimeout) {
+        addMessage("assistant", currentMode === "hidden"
+          ? "সময় শেষ — মডেল অনেক ধীর ছিল, উত্তর আসেনি। আপনার লেখা আবার বাক্সে দেওয়া হয়েছে — আবার পাঠান।"
+          : "Time sesh — model onek slow chilo, answer ase nai. Your message is back in the box — tap Send again.");
+      } else {
+        addMessage("assistant", currentMode === "hidden" ? "দুঃখিত, মডেল ব্যর্থ হয়েছে (" + err.message + ")। আপনার লেখা আবার বাক্সে দেওয়া হয়েছে — আবার পাঠান।" : "Sorry, something went wrong: " + err.message + " Your message is back in the box — tap Send again.");
+      }
     }
     setBusy(false);
     inputBox.focus();
@@ -1630,6 +1813,8 @@
     }
     setBusy(true);
     improveBtn.textContent = "Improving...";
+    showTyping();
+    setTypingStatus("start");
     try {
       var wroteIn = inputLanguage === "auto" ? detectInputLanguage(text) : inputLanguage;
       var improved = await postChat({
@@ -1638,11 +1823,13 @@
         inputLanguage: wroteIn,
         action: "improve",
         text: text,
-      });
+      }, false, { onStatus: setTypingStatus });
+      hideTyping();
       inputBox.value = improved;
       autoResize();
       inputBox.focus();
     } catch (err) {
+      hideTyping();
       alert("Improve failed: " + err.message);
     }
     improveBtn.innerHTML =
@@ -1667,7 +1854,7 @@
         action: "translate",
         text: last.content,
         targetLanguage: targetLang,
-      });
+      }, false, { onStatus: setTypingStatus });
       hideTyping();
       addMessage("assistant", translated, "Translated to " + LANG_NAMES[targetLang]);
     } catch (err) {
