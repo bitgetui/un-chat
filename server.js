@@ -488,6 +488,39 @@ const IMAGE_URL = "https://vonkaiser-imageclassic.chutes.ai/generate";
 // Its release notes promise improved character consistency: edits preserve
 // the identity (face) of the people in the input photo.
 const EDIT_URL = "https://vonkaiser-qwen-image-edit-2511.chutes.ai/generate";
+// Fallback edit model (known from UnCode photo.js, read from the Chutes
+// catalogue): Hunyuan-Image-3 /edit, image_b64 (one) instead of
+// image_b64s (list). The Qwen edit chute is scale-to-zero and returns
+// 503 "No instances available" when cold/down — that used to surface as
+// a generic "Something went wrong" and reference photos simply failed.
+const EDIT_PROVIDERS = [
+  {
+    label: "Qwen Image Edit",
+    url: EDIT_URL,
+    timeoutMs: 120000,
+    retries: 2, // extra tries on 503/502/429 (cold start asks for a machine)
+    build: (prompt, imageB64) => ({
+      prompt,
+      image_b64s: [imageB64],
+      width: 1024,
+      height: 1024,
+      true_cfg_scale: 1,
+      num_inference_steps: 4,
+    }),
+  },
+  {
+    label: "Hunyuan Image 3",
+    url: "https://vonkaiser-hunyuan-image-3-tee.chutes.ai/edit",
+    timeoutMs: 290000, // measured slow (~270s) in UnCode testing
+    retries: 1,
+    build: (prompt, imageB64) => ({
+      prompt,
+      image_b64: imageB64,
+      width: 1024,
+      height: 1024,
+    }),
+  },
+];
 const IMAGE_MODELS = {
   flux: "FLUX.1-schnell",
   dreamshaper: "Dreamshaper XL",
@@ -540,38 +573,63 @@ async function callImage(prompt, model, timeoutMs = 180000) {
 
 // Generate a photo from a reference photo: the edit model keeps the same
 // face and identity of the person in the reference, in the new scene.
-async function callEdit(prompt, imageB64) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180000);
-  try {
-    const res = await fetch(EDIT_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${CHUTES_API_KEY}`,
-      },
-      body: JSON.stringify({
-        prompt,
-        image_b64s: [imageB64],
-        width: 1024,
-        height: 1024,
-        true_cfg_scale: 1,
-        num_inference_steps: 4,
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`Image edit error ${res.status}${text ? ": " + text.slice(0, 200) : ""}`);
+// Tries Qwen edit first (retrying cold-start 503s), then falls back to
+// Hunyuan edit. If every edit model is unavailable, throws an error with
+// a clear userMessage instead of a generic failure.
+export async function callEdit(prompt, imageB64, deps = {}) {
+  const fetchImpl = deps.fetchImpl || fetch;
+  const sleepImpl = deps.sleepImpl || sleep;
+  const providers = deps.providers || EDIT_PROVIDERS;
+  let sawUnavailable = false;
+  let lastErr = null;
+  for (const provider of providers) {
+    for (let attempt = 0; attempt <= provider.retries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), provider.timeoutMs);
+      try {
+        const res = await fetchImpl(provider.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${CHUTES_API_KEY}`,
+          },
+          body: JSON.stringify(provider.build(prompt, imageB64)),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const text = await res.text().catch(() => "");
+          const err = new Error(`Image edit error ${res.status}${text ? ": " + text.slice(0, 200) : ""}`);
+          err.status = res.status;
+          err.unavailable = [429, 502, 503, 504].includes(res.status);
+          throw err;
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (!buf.length || buf[0] !== 0xff || buf[1] !== 0xd8) {
+          const err = new Error("Image edit returned no photo");
+          err.unavailable = true;
+          throw err;
+        }
+        return buf;
+      } catch (e) {
+        lastErr = e;
+        if (e && e.unavailable) sawUnavailable = true;
+        const retryable = e && (e.unavailable || e.name === "AbortError");
+        if (retryable && attempt < provider.retries) {
+          await sleepImpl(4000 * (attempt + 1));
+          continue;
+        }
+        break; // next provider
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length || buf[0] !== 0xff || buf[1] !== 0xd8) {
-      throw new Error("Image edit returned no photo");
-    }
-    return buf;
-  } finally {
-    clearTimeout(timer);
   }
+  const err = lastErr || new Error("Photo generation failed");
+  err.userMessage = sawUnavailable
+    ? "Reference photo edit model server down right now (no machine free). Normal photo generate still works — remove the reference photo, or try the reference photo again after some minutes."
+    : "Reference photo edit failed. Try again, or remove the reference photo and use normal photo generate.";
+  err.editUnavailable = sawUnavailable;
+  throw err;
 }
 
 // ---------------------------------------------------------------------------
@@ -1047,16 +1105,24 @@ const server = http.createServer(async (req, res) => {
       }
       let buf = null;
       let lastErr = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const attempts = refImage ? 1 : 2; // callEdit retries + falls back itself
+      for (let attempt = 0; attempt < attempts; attempt++) {
         try {
           buf = refImage ? await callEdit(finalPrompt, refImage) : await callImage(finalPrompt, model);
           break;
         } catch (e) {
           lastErr = e;
-          if (attempt === 0) await sleep(2000);
+          if (attempt === 0 && attempts > 1) await sleep(2000);
         }
       }
-      if (!buf) throw lastErr || new Error("Photo generation failed");
+      if (!buf) {
+        // Clear, specific error — never the generic "Something went wrong".
+        const msg = (lastErr && lastErr.userMessage) ||
+          (refImage
+            ? "Reference photo edit failed. Try again after some minutes."
+            : "Photo model failed. Try Generate photo again.");
+        return sendJson(res, lastErr && lastErr.editUnavailable ? 503 : 502, { error: msg });
+      }
       return sendJson(res, 200, {
         image: "data:image/jpeg;base64," + buf.toString("base64"),
         model,
