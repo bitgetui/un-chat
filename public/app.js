@@ -835,6 +835,11 @@
       thinking: "মডেল ভাবছে",
       writing: "উত্তর লিখছে",
       retry: "মডেল ধীর/ব্যর্থ — আবার চেষ্টা করছে",
+      "photo-upload": "ছবি পাঠানো হচ্ছে",
+      "photo-edit": "রেফারেন্স ছবি এডিট হচ্ছে",
+      "photo-generate": "ছবি তৈরি হচ্ছে",
+      "photo-wait": "মডেলের জন্য অপেক্ষা করছে",
+      "photo-slow": "মডেল ধীর — অন্য মডেলেও চেষ্টা হচ্ছে",
       fallback: "অন্য মডেল দিয়ে আবার চেষ্টা করছে",
     } : {
       start: "Request pathano hocche",
@@ -842,6 +847,11 @@
       thinking: "Model bhabche",
       writing: "Answer likhche",
       retry: "Model slow/fail — abar try kortace",
+      "photo-upload": "Photo pathano hocche",
+      "photo-edit": "Reference photo edit hocche",
+      "photo-generate": "Photo banano hocche",
+      "photo-wait": "Model er jonno wait kortace",
+      "photo-slow": "Model slow — onno model a o try hocche",
       fallback: "Onno model diya abar try kortace",
     };
     return labels[step] || step;
@@ -1219,20 +1229,29 @@
     autoResize();
     addMessage("user", "Photo: " + prompt);
     setBusy(true);
-    showTyping("Generating photo with " + (IMAGE_MODELS[model] || model) + "...");
+    // Live photo status + seconds (same bubble as chat): uploading ->
+    // editing/generating -> waiting -> slow/fallback, so it never looks stuck.
+    showTyping(statusLabel("photo-upload"));
+    var photoTimers = [
+      setTimeout(function () { setTypingStatus(useRef ? "photo-edit" : "photo-generate"); }, 2500),
+      setTimeout(function () { setTypingStatus("photo-wait"); }, 30000),
+      setTimeout(function () { setTypingStatus("photo-slow"); }, 120000),
+    ];
     try {
-      var res = await fetch("/api/image", {
+      var res = await fetchWithTimeout("/api/image", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ prompt: prompt, model: model, image: editImage || undefined, edit: isEdit || undefined }),
-      });
+      }, 420000, "Photo model onek slow — abar Generate photo tap koro.");
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      photoTimers.forEach(clearTimeout);
       hideTyping();
       addImageMessage(data.image, data.prompt || prompt, model);
       // An edit builds on its result: the new photo becomes the edit source.
       if (isEdit) setEditPhoto(data.image);
     } catch (err) {
+      photoTimers.forEach(clearTimeout);
       hideTyping();
       inputBox.value = prompt;
       autoResize();
@@ -1480,6 +1499,7 @@
       }, 200000, "The poster service took too long to respond.");
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      photoTimers.forEach(clearTimeout);
       hideTyping();
       m.poster.background = data.background;
       m.poster.backgroundSource = data.backgroundSource || "flux";
@@ -1729,6 +1749,7 @@
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      photoTimers.forEach(clearTimeout);
       hideTyping();
       addMessage("assistant", data.title);
     } catch (err) {
@@ -1793,6 +1814,7 @@
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
+      photoTimers.forEach(clearTimeout);
       hideTyping();
       addAudioMessage(data.audio, text, data.voice || voice);
     } catch (err) {
