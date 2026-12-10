@@ -799,7 +799,8 @@ const server = http.createServer(async (req, res) => {
       // ("change the dress to blue") — send it as-is, do NOT expand it
       // into a scene description. A reference face (no edit flag) keeps
       // the expansion, since that prompt describes a new scene.
-      const isEdit = refImage && payload.edit === true;
+      const editLike = /\b(document|paper|table|printed|keep (the )?(same|everything)|do not change|only the scene|edit|change|add|remove)\b/i.test(prompt);
+      const isEdit = refImage && (payload.edit === true || editLike);
       let finalPrompt = prompt.slice(0, 2000);
       if (!isEdit && finalPrompt.split(/\s+/).length < 15) {
         try {
@@ -810,7 +811,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (refImage) {
         finalPrompt = isEdit
-          ? "Edit this photo. Keep everything the same except for the requested change. " + finalPrompt
+          ? "Edit this photo. Apply ONLY the requested change. Keep every word, number, letter, logo, layout and all other details exactly the same, clear and readable. " + finalPrompt
           : "Keep the exact same face and identity of the person in the reference photo. " + finalPrompt;
       }
       let buf = null;
