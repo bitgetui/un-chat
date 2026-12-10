@@ -280,26 +280,204 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Chat with retries: a failed request or a reply that stops mid-sentence is
-// generated again (up to 3 tries) instead of reaching the user broken.
-async function chatWithRetry(system, userMessages, maxTokens, modelId) {
+// Chat with fallback: if the first model fails/times out (or stops
+// mid-sentence), the fallback model answers instead — the user still
+// gets a reply instead of an error bubble. One try per model keeps the
+// wait bounded (the old 3x same-model retry made answers very late).
+async function chatWithRetry(system, userMessages, maxTokens, modelId, fallbackModelId) {
+  const models = [modelId];
+  if (fallbackModelId && fallbackModelId !== modelId) models.push(fallbackModelId);
   let reply = "";
   let lastErr = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < models.length; attempt++) {
     try {
-      const r = await callChutes([{ role: "system", content: system }, ...userMessages], maxTokens, modelId);
+      const r = await callChutes(
+        [{ role: "system", content: system }, ...userMessages],
+        maxTokens,
+        models[attempt],
+        90000
+      );
       if (r && r.trim()) {
-        reply = r;
-        if (looksComplete(r) || attempt === 2) break;
-        continue; // stopped mid-sentence — generate it again
+        if (!reply || r.trim().length > reply.trim().length) reply = r;
+        if (looksComplete(r)) break;
+        // stopped mid-sentence — let the fallback model try for a full one
+        continue;
       }
     } catch (e) {
       lastErr = e;
     }
-    if (attempt < 2) await sleep(1500);
+    if (attempt < models.length - 1) await sleep(1000);
   }
   if (!reply) throw lastErr || new Error("Empty reply from model");
   return reply;
+}
+
+// ---------------------------------------------------------------------------
+// Streaming chat (live status + tokens as they arrive)
+// ---------------------------------------------------------------------------
+// Pull the text token out of one streamed chunk (OpenAI-style delta).
+export function extractStreamToken(data) {
+  const choice = data?.choices?.[0];
+  const token =
+    choice?.delta?.content ??
+    choice?.message?.content ??
+    choice?.text ??
+    data?.delta?.content ??
+    "";
+  return typeof token === "string" ? token : "";
+}
+
+// Incremental SSE parser: feed it text chunks, it calls onData(parsed)
+// for every complete `data:` event. Handles events split across chunks.
+export function createSseParser(onData) {
+  let buffer = "";
+  return {
+    push(chunk) {
+      buffer += chunk;
+      let idx;
+      while ((idx = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, idx).replace(/\r$/, "");
+        buffer = buffer.slice(idx + 1);
+        if (!line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (!raw || raw === "[DONE]") continue;
+        try { onData(JSON.parse(raw)); } catch { /* partial/garbled line — skip */ }
+      }
+    },
+    flush() {
+      const line = buffer.trim();
+      buffer = "";
+      if (line.startsWith("data:")) {
+        const raw = line.slice(5).trim();
+        if (raw && raw !== "[DONE]") {
+          try { onData(JSON.parse(raw)); } catch { /* ignore */ }
+        }
+      }
+    },
+  };
+}
+
+async function callChutesStream(messages, maxTokens, modelId, { onToken, signal } = {}) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const TOTAL_MS = 100000;
+  const IDLE_MS = 40000;
+  let idleTimer = null;
+  const totalTimer = setTimeout(() => { timedOut = true; controller.abort(); }, TOTAL_MS);
+  const armIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { timedOut = true; controller.abort(); }, IDLE_MS);
+  };
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  armIdle();
+  try {
+    const res = await fetch(CHUTES_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${CHUTES_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: modelId || MODEL,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0.7,
+        stream: true,
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error?.message || data?.message || `Chutes error ${res.status}`);
+    }
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      // Provider ignored stream:true and sent a normal JSON reply.
+      const data = await res.json().catch(() => ({}));
+      const reply = data?.choices?.[0]?.message?.content || "";
+      if (!reply) throw new Error("Empty reply from model");
+      if (onToken) onToken(reply);
+      return reply;
+    }
+    let reply = "";
+    const parser = createSseParser((data) => {
+      if (data?.error) throw new Error(data.error.message || "Model stream error");
+      const token = extractStreamToken(data);
+      if (token) {
+        reply += token;
+        if (onToken) onToken(token);
+      }
+    });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      armIdle();
+      parser.push(decoder.decode(value, { stream: true }));
+    }
+    parser.flush();
+    if (!reply.trim()) throw new Error("Empty reply from model");
+    return reply;
+  } catch (e) {
+    if (timedOut) throw new Error("Model timeout — answer aste onek late hocche");
+    throw e;
+  } finally {
+    clearTimeout(totalTimer);
+    clearTimeout(idleTimer);
+    if (signal) signal.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+// Stream from the primary model; on failure/timeout automatically retry
+// with the fallback model (DeepSeek -> GLM), telling the client to clear
+// any partial text first. A partial answer is never thrown away: if every
+// model fails but some text arrived, that text is returned.
+export async function chatStreamWithFallback({ system, userMessages, maxTokens, primaryModel, fallbackModel, emit, signal }) {
+  const attempts = [{ key: primaryModel, id: CHAT_MODELS[primaryModel] }];
+  if (fallbackModel && fallbackModel !== primaryModel) {
+    attempts.push({ key: fallbackModel, id: CHAT_MODELS[fallbackModel] });
+  }
+  let bestPartial = "";
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    emit({ type: "status", step: i === 0 ? "thinking" : "fallback" });
+    let reply = "";
+    let writing = false;
+    try {
+      reply = await callChutesStream(
+        [{ role: "system", content: system }, ...userMessages],
+        maxTokens,
+        attempt.id,
+        {
+          signal,
+          onToken: (token) => {
+            if (!writing) { writing = true; emit({ type: "status", step: "writing" }); }
+            reply += token;
+            emit({ type: "token", text: token });
+          },
+        }
+      );
+      if (reply && reply.trim()) return { reply, model: attempt.key };
+      throw new Error("Empty reply from model");
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      lastErr = e;
+      if (reply.trim().length > bestPartial.trim().length) bestPartial = reply;
+      if (i < attempts.length - 1) {
+        emit({ type: "status", step: "retry" });
+        emit({ type: "reset" });
+        await sleep(800);
+      }
+    }
+  }
+  if (bestPartial.trim()) return { reply: bestPartial, model: primaryModel, partial: true };
+  throw lastErr || new Error("Empty reply from model");
 }
 
 // ---------------------------------------------------------------------------
@@ -1160,6 +1338,8 @@ const server = http.createServer(async (req, res) => {
       const chatModelId = CHAT_MODELS[chatModel];
 
       let userMessages;
+      let system;
+      let maxTokens;
       if (action === "chat") {
         const history = Array.isArray(payload.messages) ? payload.messages : [];
         userMessages = history
@@ -1185,17 +1365,64 @@ const server = http.createServer(async (req, res) => {
           },
         ];
         // For translate, the system prompt must name the TARGET language.
-        const system = buildSystemPrompt({ mode, language: targetLanguage, action, inputLanguage });
-        const maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 2000 : 3000;
-        const reply = await chatWithRetry(system, userMessages, maxTokens, chatModelId);
+        system = buildSystemPrompt({ mode, language: targetLanguage, action, inputLanguage });
+        maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 2000 : 3000;
+      }
+      if (action === "chat") {
+        system = buildSystemPrompt({ mode, language, action, inputLanguage });
+        maxTokens = PRO_MODES.includes(mode) ? 2000 : (mode === "hidden" ? 1400 : 3000);
+      }
+      // DeepSeek (trading/hidden) falls back to GLM; GLM falls back to DeepSeek.
+      const fallbackModel = chatModel === "glm" ? "deepseek" : "glm";
+      const needsLiveData = action === "chat" && (mode === "trading" || mode === "hidden");
+
+      if (payload.stream !== true) {
+        if (needsLiveData) system += await liveMarketSnapshot(mode === "hidden");
+        const reply = await chatWithRetry(system, userMessages, maxTokens, chatModelId, CHAT_MODELS[fallbackModel]);
         return sendJson(res, 200, { reply, model: chatModel });
       }
 
-      let system = buildSystemPrompt({ mode, language, action, inputLanguage });
-      if (mode === "trading" || mode === "hidden") system += await liveMarketSnapshot(mode === "hidden");
-      const maxTokens = PRO_MODES.includes(mode) ? 2000 : (mode === "hidden" ? 1400 : 3000);
-      const reply = await chatWithRetry(system, userMessages, maxTokens, chatModelId);
-      return sendJson(res, 200, { reply, model: chatModel });
+      // Live streaming: step-by-step status + tokens as they arrive.
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
+      if (typeof res.flushHeaders === "function") res.flushHeaders();
+      const emit = (obj) => {
+        if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
+      };
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded) res.write(": ping\n\n");
+      }, 10000);
+      const abort = new AbortController();
+      req.on("close", () => { if (!res.writableEnded) abort.abort(); });
+      try {
+        emit({ type: "status", step: "start" });
+        if (needsLiveData) {
+          emit({ type: "status", step: "live-data" });
+          system += await liveMarketSnapshot(mode === "hidden");
+        }
+        const result = await chatStreamWithFallback({
+          system,
+          userMessages,
+          maxTokens,
+          primaryModel: chatModel,
+          fallbackModel,
+          emit,
+          signal: abort.signal,
+        });
+        emit({ type: "done", reply: result.reply, model: result.model, partial: !!result.partial });
+      } catch (e) {
+        if (!abort.signal.aborted) {
+          emit({ type: "error", error: e.message || "Model failed — abar try koro" });
+        }
+      } finally {
+        clearInterval(heartbeat);
+        if (!res.writableEnded) res.end();
+      }
+      return;
     }
 
     if (req.method === "GET") return serveStatic(req, res);
@@ -1204,10 +1431,12 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     console.error("Request failed:", err.message);
     if (!res.headersSent) sendJson(res, 500, { error: "Something went wrong. Please try again." });
+    else if (!res.writableEnded) res.end();
   }
 });
 
-server.listen(PORT, () => {
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isMain) server.listen(PORT, () => {
   console.log(`unishanchat running at http://localhost:${PORT}`);
   if (!CHUTES_API_KEY) console.warn("WARNING: CHUTES_API_KEY is not set — /api/chat will fail.");
 });
