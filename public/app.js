@@ -663,6 +663,7 @@
       hint.className = "empty-hint";
       hint.textContent = MODES[currentMode].hint;
       chatBox.appendChild(hint);
+      restorePendingIndicator();
       return;
     }
     msgs.forEach(function (m) {
@@ -773,6 +774,7 @@
       }
     });
     chatBox.scrollTop = chatBox.scrollHeight;
+    restorePendingIndicator();
   }
 
   function fallbackCopy(text) {
@@ -802,16 +804,29 @@
     }
   }
 
-  function addMessage(role, content, tag) {
-    histories[currentMode].push({ role: role, content: content, tag: tag || null });
-    saveHistory(currentMode);
-    render();
+  function addMessageTo(mode, role, content, tag) {
+    if (!histories[mode]) mode = currentMode;
+    histories[mode].push({ role: role, content: content, tag: tag || null });
+    saveHistory(mode);
+    if (mode === currentMode) render();
   }
+  function addMessage(role, content, tag) { addMessageTo(currentMode, role, content, tag); }
 
+  function addImageMessageTo(mode, dataUrl, prompt, model, kind) {
+    if (!histories[mode]) mode = currentMode;
+    histories[mode].push({ role: "assistant", content: "[Photo]", image: dataUrl, prompt: prompt || "", model: model || "flux", kind: kind || "photo" });
+    saveHistory(mode);
+    if (mode === currentMode) render();
+  }
   function addImageMessage(dataUrl, prompt, model, kind) {
-    histories[currentMode].push({ role: "assistant", content: "[Photo]", image: dataUrl, prompt: prompt || "", model: model || "flux", kind: kind || "photo" });
-    saveHistory(currentMode);
-    render();
+    addImageMessageTo(currentMode, dataUrl, prompt, model, kind);
+  }
+  function friendlyClientError(err) {
+    var msg = (err && err.message) || "Something went wrong";
+    if (/fetch is aborted|aborterror|operation was aborted/i.test(msg)) {
+      return "Model onek slow chilo, answer ase nai — abar pathao";
+    }
+    return msg;
   }
 
   function setBusy(on) {
@@ -879,14 +894,14 @@
     renderTyping();
     chatBox.scrollTop = chatBox.scrollHeight;
   }
-  function showTyping(text) {
+  function showTyping(text, startedAt) {
     hideTyping();
     var div = document.createElement("div");
     div.className = "msg ai typing";
     div.id = "typingBubble";
     chatBox.appendChild(div);
     typingState = {
-      startedAt: Date.now(),
+      startedAt: startedAt || Date.now(),
       current: text || statusLabel("thinking"),
       steps: [],
       timer: setInterval(renderTyping, 1000),
@@ -925,113 +940,238 @@
     if (div) div.remove();
   }
 
-  async function postChat(payload, retried, hooks) {
-    hooks = hooks || {};
-    // The uncensored chat model the user picked (default Ishan Pro Max).
-    if (!payload.model) payload.model = loadChatModel();
-    if (payload.mode === "hidden") payload.password = hiddenPassword;
-    if (payload.stream === undefined) payload.stream = true;
-    var partial = "";
+  // --- Background jobs (v4.17): the server keeps working even if the
+  // browser closes. Pending job id + mode + user text (+ payload) are
+  // saved in localStorage BEFORE waiting; on reopen we resume polling
+  // and insert the reply into the correct chat. Reliability first:
+  // polling with live status steps + partial text, no fragile stream.
+  var PENDING_JOBS_KEY = "unchat-pending-jobs";
+  var activeJobPolls = {};
+  function loadPendingJobs() {
     try {
-      var controller = window.AbortController ? new AbortController() : null;
-      var timedOut = false;
-      var timer = controller ? setTimeout(function () {
-        timedOut = true;
-        controller.abort();
-      }, 210000) : null;
-      var res;
+      var arr = JSON.parse(localStorage.getItem(PENDING_JOBS_KEY) || "[]");
+      return Array.isArray(arr) ? arr.filter(function (r) { return r && r.id; }) : [];
+    } catch (e) { return []; }
+  }
+  function savePendingJobs(list) {
+    try { localStorage.setItem(PENDING_JOBS_KEY, JSON.stringify(list)); }
+    catch (e) {
+      // Quota (e.g. a big reference photo in the payload): keep the
+      // record without the payload so the job id still survives.
       try {
-        res = await fetch("/api/chat", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify(payload),
-          signal: controller ? controller.signal : undefined,
-        });
-      } finally {
-        if (timer && !res) clearTimeout(timer);
-      }
-      var contentType = (res.headers && res.headers.get("content-type")) || "";
-      if (!res.ok || contentType.indexOf("text/event-stream") === -1 || !res.body || !res.body.getReader) {
-        if (timer) clearTimeout(timer);
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) {
-          var httpErr = new Error(data.error || ("Request failed (" + res.status + ")"));
-          if (res.status === 401) httpErr.noRetry = true;
-          throw httpErr;
-        }
-        return data.reply;
-      }
-      // Read the SSE stream: status steps + answer tokens, live.
-      var reader = res.body.getReader();
-      var decoder = new TextDecoder();
-      var buffer = "";
-      var finalReply = null;
-      var serverError = null;
-      function handleEvent(raw) {
-        var ev;
-        try { ev = JSON.parse(raw); } catch (e) { return; }
-        if (ev.type === "status") {
-          if (hooks.onStatus) hooks.onStatus(ev.step);
-        } else if (ev.type === "token") {
-          partial += ev.text || "";
-          if (hooks.onToken) hooks.onToken(ev.text || "");
-        } else if (ev.type === "reset") {
-          partial = "";
-          if (hooks.onReset) hooks.onReset();
-        } else if (ev.type === "done") {
-          finalReply = ev.reply || partial;
-        } else if (ev.type === "error") {
-          serverError = new Error(ev.error || "Model failed");
-          serverError.noRetry = true; // server already tried the fallback model
-          serverError.partial = partial;
-        }
-      }
-      try {
-        for (;;) {
-          var chunk = await reader.read();
-          if (chunk.done) break;
-          buffer += decoder.decode(chunk.value, { stream: true });
-          var idx;
-          while ((idx = buffer.indexOf("\n")) !== -1) {
-            var line = buffer.slice(0, idx).replace(/\r$/, "");
-            buffer = buffer.slice(idx + 1);
-            if (line.indexOf("data:") === 0) handleEvent(line.slice(5).trim());
-          }
-        }
-      } catch (readErr) {
-        if (timedOut) {
-          var timeoutErr = new Error("timeout");
-          timeoutErr.isTimeout = true;
-          timeoutErr.noRetry = true;
-          timeoutErr.partial = partial;
-          throw timeoutErr;
-        }
-        throw readErr;
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-      if (serverError) throw serverError;
-      if (finalReply === null) {
-        // Stream dropped before the final answer — fall back below.
-        var dropErr = new Error("Stream dropped");
-        dropErr.partial = partial;
-        throw dropErr;
-      }
-      return finalReply;
-    } catch (err) {
-      // Streaming failed mid-way: one fallback to a normal full reply so
-      // the answer is never lost. Server errors already used the fallback
-      // model, and a client timeout must not start another long wait.
-      if (!retried && !err.noRetry) {
-        if (hooks.onStatus) hooks.onStatus("retry");
-        if (hooks.onReset) hooks.onReset();
-        await new Promise(function (resolve) { setTimeout(resolve, 1000); });
-        var retryPayload = Object.assign({}, payload, { stream: false });
-        return postChat(retryPayload, true, hooks);
-      }
-      if (!err.partial && partial) err.partial = partial;
+        localStorage.setItem(PENDING_JOBS_KEY, JSON.stringify(list.map(function (r) {
+          var c = Object.assign({}, r); delete c.payload; return c;
+        })));
+      } catch (e2) { /* ignore */ }
+    }
+  }
+  function upsertPendingJob(record) {
+    var list = loadPendingJobs().filter(function (r) { return r.id !== record.id; });
+    list.push(record);
+    savePendingJobs(list);
+  }
+  function removePendingJob(id) {
+    savePendingJobs(loadPendingJobs().filter(function (r) { return r.id !== id; }));
+  }
+  function newJobId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return "job-" + Date.now() + "-" + Math.random().toString(36).slice(2, 12);
+  }
+  function jobSleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  async function submitJob(record) {
+    var endpoint = record.kind === "image" ? "/api/image" : "/api/chat";
+    var body = Object.assign({}, record.payload || {}, { job: true, clientJobId: record.id });
+    if (record.mode === "hidden") body.password = hiddenPassword;
+    var res = await fetch(endpoint, {
+      method: "POST", headers: authHeaders(), body: JSON.stringify(body),
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) {
+      var err = new Error(friendlyClientError(new Error(data.error || ("Request failed (" + res.status + ")"))));
+      if (res.status === 401) err.isAuth = true;
       throw err;
     }
+    record.submitted = true;
+    upsertPendingJob(record);
+    return data;
+  }
+
+  async function waitForJob(record, hooks) {
+    hooks = hooks || {};
+    if (activeJobPolls[record.id]) return activeJobPolls[record.id];
+    var promise = (async function () {
+      var lastStep = "";
+      var lastPartial = "";
+      var resubmitted = false;
+      // Submit first if this record was saved but never reached the
+      // server (browser closed during the POST). Retry briefly while
+      // the page is open; the record stays saved either way.
+      if (!record.submitted) {
+        var submitErr = null;
+        for (var i = 0; i < 10; i++) {
+          try { await submitJob(record); submitErr = null; break; }
+          catch (e) {
+            submitErr = e;
+            if (e.isAuth) throw e; // keep record; resume after gate opens
+            await jobSleep(2000);
+          }
+        }
+        if (submitErr) throw submitErr;
+      }
+      for (;;) {
+        if (Date.now() - record.createdAt > 25 * 60 * 1000) {
+          removePendingJob(record.id);
+          var tErr = new Error("timeout"); tErr.isTimeout = true; tErr.partial = lastPartial;
+          throw tErr;
+        }
+        var res;
+        try {
+          res = await fetch("/api/job/" + encodeURIComponent(record.id), { headers: authHeaders() });
+        } catch (netErr) {
+          await jobSleep(2000); // offline/backgrounded — keep polling
+          continue;
+        }
+        if (res.status === 401) {
+          var aErr = new Error("Wrong password."); aErr.isAuth = true;
+          throw aErr; // record kept; resume after the gate opens
+        }
+        if (res.status === 404) {
+          // Server restarted / job expired. Resubmit the saved payload
+          // once under the same id; without a payload it is lost.
+          if (record.payload && !resubmitted) {
+            resubmitted = true;
+            record.createdAt = Date.now();
+            record.submitted = false;
+            upsertPendingJob(record);
+            try { await submitJob(record); } catch (e) { if (e.isAuth) throw e; }
+            continue;
+          }
+          removePendingJob(record.id);
+          throw new Error("Server restart hoyeche, ager kaj ta hariye gaca — abar pathao.");
+        }
+        var data = await res.json().catch(function () { return {}; });
+        if (data.step && data.step !== lastStep) {
+          lastStep = data.step;
+          record.step = data.step;
+          if (hooks.onStatus) hooks.onStatus(data.step);
+        }
+        if (typeof data.partial === "string" && data.partial !== lastPartial) {
+          if (data.partial.indexOf(lastPartial) === 0) {
+            if (hooks.onToken) hooks.onToken(data.partial.slice(lastPartial.length));
+          } else {
+            if (hooks.onReset) hooks.onReset();
+            if (data.partial && hooks.onToken) hooks.onToken(data.partial);
+          }
+          lastPartial = data.partial;
+          record.partial = data.partial;
+        }
+        if (data.status === "done") {
+          removePendingJob(record.id);
+          return data.result;
+        }
+        if (data.status === "error") {
+          removePendingJob(record.id);
+          var err = new Error(friendlyClientError(new Error(data.error || "Model failed")));
+          err.partial = (data.result && data.result.reply) || lastPartial;
+          throw err;
+        }
+        await jobSleep(1500);
+      }
+    })();
+    activeJobPolls[record.id] = promise;
+    try { return await promise; }
+    finally { delete activeJobPolls[record.id]; }
+  }
+
+  async function runJob(kind, payload, meta, hooks) {
+    meta = meta || {};
+    var record = {
+      id: newJobId(), kind: kind,
+      mode: meta.mode || payload.mode || currentMode,
+      action: meta.action || payload.action || (kind === "image" ? "photo" : "chat"),
+      userText: meta.userText || "",
+      prompt: meta.prompt || payload.prompt || "",
+      model: meta.model || payload.model || "",
+      isEdit: !!meta.isEdit,
+      tag: meta.tag || null,
+      payload: (function () { var c = Object.assign({}, payload); delete c.password; return c; })(),
+      submitted: false,
+      createdAt: Date.now(),
+    };
+    upsertPendingJob(record); // saved BEFORE waiting — survives close
+    return waitForJob(record, hooks);
+  }
+
+  function restorePendingIndicator() {
+    try {
+      if (document.getElementById("typingBubble")) return;
+      var rec = loadPendingJobs().filter(function (r) { return r.mode === currentMode; })[0];
+      if (!rec) return;
+      showTyping(statusLabel(rec.step || (rec.kind === "image" ? "photo-generate" : "thinking")), rec.createdAt);
+      if (rec.partial) appendStreamToken(rec.partial);
+    } catch (e) { /* indicator only — never break render */ }
+  }
+
+  // On reopen/reload (and when the tab becomes visible again): resume
+  // every pending job and insert its reply into the correct chat.
+  function resumePendingJobs() {
+    if (!sitePassword) return; // gate first; called again after unlock
+    loadPendingJobs().forEach(function (record) {
+      if (activeJobPolls[record.id]) return;
+      var isCurrent = record.mode === currentMode;
+      if (isCurrent) { setBusy(true); restorePendingIndicator(); }
+      var hooks = isCurrent ? {
+        onStatus: setTypingStatus, onToken: appendStreamToken, onReset: resetStreamBubble,
+      } : {};
+      waitForJob(record, hooks).then(function (result) {
+        if (record.mode === currentMode) { hideTyping(); removeStreamBubble(); }
+        if (record.kind === "image") {
+          addImageMessageTo(record.mode, result.image, result.prompt || record.prompt, record.model);
+          if (record.isEdit) setEditPhoto(result.image);
+        } else if (record.action === "improve" && record.mode === currentMode) {
+          inputBox.value = result.reply; autoResize();
+        } else {
+          addMessageTo(record.mode, "assistant", result.reply, record.tag);
+        }
+      }).catch(function (err) {
+        if (err.isAuth) { showSiteGate(); return; } // record kept for after unlock
+        if (record.mode === currentMode) { hideTyping(); removeStreamBubble(); }
+        var partialText = (err.partial || "").trim();
+        if (partialText && record.kind !== "image") {
+          addMessageTo(record.mode, "assistant", partialText);
+        } else {
+          addMessageTo(record.mode, "assistant", record.mode === "hidden"
+            ? "দুঃখিত, মডেল ব্যর্থ হয়েছে (" + friendlyClientError(err) + ")। আবার পাঠান।"
+            : (record.kind === "image" ? "Photo failed: " : "Sorry, something went wrong: ") +
+              friendlyClientError(err) + " Abar pathao.");
+        }
+        if (record.mode === currentMode && (record.userText || record.prompt)) {
+          inputBox.value = record.kind === "image" ? record.prompt : record.userText;
+          autoResize();
+        }
+      }).finally(function () {
+        if (!loadPendingJobs().some(function (r) { return r.mode === currentMode; })) setBusy(false);
+      });
+    });
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) resumePendingJobs();
+  });
+
+  async function postChat(payload, retried, hooks, meta) {
+    if (!payload.model) payload.model = loadChatModel();
+    if (payload.mode === "hidden") payload.password = hiddenPassword;
+    delete payload.stream;
+    meta = meta || {};
+    if (!meta.mode) meta.mode = payload.mode || currentMode;
+    if (!meta.action) meta.action = payload.action || "chat";
+    if (!meta.userText) {
+      var msgs = payload.messages || [];
+      meta.userText = payload.text || (msgs.length ? msgs[msgs.length - 1].content : "");
+    }
+    var result = await runJob("chat", payload, meta, hooks);
+    return result.reply;
   }
 
   function switchMode(mode) {
@@ -1087,7 +1227,7 @@
         onStatus: setTypingStatus,
         onToken: appendStreamToken,
         onReset: resetStreamBubble,
-      });
+      }, { mode: currentMode, action: "chat", userText: text });
       hideTyping();
       removeStreamBubble();
       addMessage("assistant", reply);
@@ -1109,7 +1249,7 @@
           ? "সময় শেষ — মডেল অনেক ধীর ছিল, উত্তর আসেনি। আপনার লেখা আবার বাক্সে দেওয়া হয়েছে — আবার পাঠান।"
           : "Time sesh — model onek slow chilo, answer ase nai. Your message is back in the box — tap Send again.");
       } else {
-        addMessage("assistant", currentMode === "hidden" ? "দুঃখিত, মডেল ব্যর্থ হয়েছে (" + err.message + ")। আপনার লেখা আবার বাক্সে দেওয়া হয়েছে — আবার পাঠান।" : "Sorry, something went wrong: " + err.message + " Your message is back in the box — tap Send again.");
+        addMessage("assistant", currentMode === "hidden" ? "দুঃখিত, মডেল ব্যর্থ হয়েছে (" + friendlyClientError(err) + ")। আপনার লেখা আবার বাক্সে দেওয়া হয়েছে — আবার পাঠান।" : "Sorry, something went wrong: " + friendlyClientError(err) + " Your message is back in the box — tap Send again.");
       }
     }
     setBusy(false);
@@ -1230,30 +1370,19 @@
     // Live photo status + seconds (same bubble as chat): uploading ->
     // editing/generating -> waiting -> slow/fallback, so it never looks stuck.
     showTyping(statusLabel("photo-upload"));
-    var photoTimers = [
-      setTimeout(function () { setTypingStatus(useRef ? "photo-edit" : "photo-generate"); }, 2500),
-      setTimeout(function () { setTypingStatus("photo-wait"); }, 30000),
-      setTimeout(function () { setTypingStatus("photo-slow"); }, 120000),
-    ];
     try {
-      var res = await fetchWithTimeout("/api/image", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ prompt: prompt, model: model, image: editImage || undefined, edit: isEdit || undefined }),
-      }, 125000, "Photo model onek slow — abar Generate photo tap koro.");
-      var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
-      photoTimers.forEach(clearTimeout);
+      var data = await runJob("image",
+        { prompt: prompt, model: model, image: editImage || undefined, edit: isEdit || undefined },
+        { mode: currentMode, prompt: prompt, model: model, isEdit: isEdit, userText: prompt },
+        { onStatus: setTypingStatus });
       hideTyping();
       addImageMessage(data.image, data.prompt || prompt, model);
-      // An edit builds on its result: the new photo becomes the edit source.
       if (isEdit) setEditPhoto(data.image);
     } catch (err) {
-      photoTimers.forEach(clearTimeout);
       hideTyping();
       inputBox.value = prompt;
       autoResize();
-      addMessage("assistant", "Photo failed: " + err.message + " Your prompt is back in the box — tap Generate photo again.");
+      addMessage("assistant", "Photo failed: " + friendlyClientError(err) + " Your prompt is back in the box — tap Generate photo again.");
     }
     setBusy(false);
     inputBox.focus();
@@ -1843,7 +1972,7 @@
         inputLanguage: wroteIn,
         action: "improve",
         text: text,
-      }, false, { onStatus: setTypingStatus });
+      }, false, { onStatus: setTypingStatus }, { mode: currentMode, action: "improve", userText: text });
       hideTyping();
       inputBox.value = improved;
       autoResize();
@@ -1874,7 +2003,7 @@
         action: "translate",
         text: last.content,
         targetLanguage: targetLang,
-      }, false, { onStatus: setTypingStatus });
+      }, false, { onStatus: setTypingStatus }, { mode: currentMode, action: "translate", tag: "Translated to " + LANG_NAMES[targetLang] });
       hideTyping();
       addMessage("assistant", translated, "Translated to " + LANG_NAMES[targetLang]);
     } catch (err) {
@@ -2079,6 +2208,7 @@
         hideSiteGate();
         refreshUI();
         render();
+        resumePendingJobs();
         inputBox.focus();
       } else {
         if (siteGateError) siteGateError.textContent = "Vul password";
@@ -2097,7 +2227,7 @@
   // server; only then does the gate open. Otherwise it stays up.
   if (sitePassword) {
     checkSitePassword(sitePassword).then(function (ok) {
-      if (ok) { hiddenPassword = sitePassword; hideSiteGate(); }
+      if (ok) { hiddenPassword = sitePassword; hideSiteGate(); resumePendingJobs(); }
       else {
         sitePassword = ""; hiddenPassword = "";
         try { sessionStorage.removeItem(SITE_PASSWORD_KEY); } catch (e) { /* ignore */ }
