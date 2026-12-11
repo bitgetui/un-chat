@@ -94,16 +94,14 @@
     return "flux";
   }
 
-  // Uncensored chat models, named Ishan 1–Pro Max with a quality score (%).
-  // Only the Ishan name and the % are shown anywhere — the original model
-  // names are never displayed. The top two scores are SWE-bench Verified
-  // results; the other three are estimates from their size/class.
+  // UNCENSORED chat models ONLY: GLM 5.3 Flash Uncensored and DeepSeek
+  // V4.1 Flash Uncensored, shown under Ishan names with a quality score
+  // (%) — the original model names are never displayed. Scores are
+  // SWE-bench Verified results. No other chat model may be added here;
+  // a saved pick of a removed model falls back to glm in loadChatModel.
   var CHAT_MODELS = {
     glm: "Ishan Pro Max – 95%",
     deepseek: "Ishan Pro – 85%",
-    qwen: "Ishan 2 – 80%",
-    gemma: "Ishan 1 – 70%",
-    inkling: "Ishan Mini – 60%",
   };
   var CHAT_MODEL_KEY = "unchat-chat-model";
   function loadChatModel() {

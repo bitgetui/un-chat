@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=4.15.0">
+<link rel="stylesheet" href="styles.css?v=4.16.0">
 </head>
 <body>
 <div id="siteGate" class="site-gate" role="dialog" aria-modal="true" aria-label="Password">
@@ -96,12 +96,9 @@
   <footer class="glass composer">
     <div class="chat-model-row" id="chatModelRow">
       <label for="chatModelSelect">Chat model</label>
-      <select id="chatModelSelect" class="quick-select" title="Quality score: the top two are SWE-bench results; the rest are estimates.">
+      <select id="chatModelSelect" class="quick-select" title="Quality score: SWE-bench Verified results. Uncensored models only.">
         <option value="glm" selected>Ishan Pro Max – 95% (best)</option>
         <option value="deepseek">Ishan Pro – 85%</option>
-        <option value="qwen">Ishan 2 – 80% (cheapest)</option>
-        <option value="gemma">Ishan 1 – 70%</option>
-        <option value="inkling">Ishan Mini – 60%</option>
       </select>
     </div>
     <div class="answer-toggle" id="answerToggle" role="group" aria-label="Answer mode">
@@ -207,7 +204,7 @@
   </footer>
 </div>
 <div id="toast" class="toast" role="status"></div>
-<script src="poster.js?v=4.15.0"></script>
-<script src="app.js?v=4.15.0"></script>
+<script src="poster.js?v=4.16.0"></script>
+<script src="app.js?v=4.16.0"></script>
 </body>
 </html>
