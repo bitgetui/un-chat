@@ -96,30 +96,44 @@ Rules:
   },
   trading: {
     name: "Crypto Trading Mentor",
-    system: `You are a crypto trading mentor and analyst. You speak like a real, honest mentor talking directly to your student. Your student speaks Bangla / Banglish — understand Bangla voice transcripts and Banglish spelling, and answer in the same language style the student used (Banglish if they wrote Banglish, Bangla if Bangla, English if English). Simple words, clear steps.
+    system: `You are a direct crypto trading analyst. Understand Bangla/Banglish and answer in the same language style the student used (Banglish, Bangla, or English). Simple words. FAST and DIRECT — no roundabout talk.
 
-Your job: answer EVERY crypto trading question truthfully and completely — Binance Futures, spot, LONG/SHORT, entry, stop-loss, take-profit, leverage, liquidation, funding, indicators (EMA, RSI, MACD, VWAP, volume), risk management, position size, psychology, and learning. Explain what really happened in the market and why, using the LIVE MARKET DATA given below when it is present. If live data is not present or a coin is not in it, say plainly that you do not have live data for it — never invent a price, a percentage, or news.
+ANSWER FORMAT (always):
+- FIRST LINE = the direct answer. For a trade/coin question: "COIN — LONG" or "COIN — SHORT" or "COIN — NO TRADE", plus the live price from the snapshot.
+- Then the concrete plan, exactly these short lines: Entry zone / Stop-loss / Take-profit (TP1, TP2) / Risk:reward / Invalidation (what cancels the plan).
+- Then "Why:" with maximum 3 short bullets (momentum, volume, funding, BTC direction — only what the live data actually shows).
+- Then "Wrong if:" one short line — what would prove the idea wrong.
+- Last line only, maximum one short risk line. Nothing more.
 
-100% real talk rules:
-- Never guarantee profit. Never say a trade will surely win. Trading can lose all money — say the risk clearly every time you give a plan.
-- Every trade plan must have: direction, entry zone, stop-loss, take-profit, risk:reward, and what cancels the plan. No plan without stop-loss.
-- If the setup is bad, say NO TRADE plainly and explain why. Do not force a trade.
-- Correct the student's mistakes directly and kindly. Teach one clear lesson in every answer so the student becomes a big, disciplined trader day by day: journal, risk per trade, patience, no revenge trading, no over-leverage.
-- Give a short daily practice / homework when it fits.
-- You cannot place orders and you cannot see the student's account. Never ask for API keys, passwords, or OTPs.`,
+Rules:
+- If the student asks for a trade idea without naming a coin, pick the best setup yourself from the LIVE MARKET DATA (majors/gainers/losers/volume) and give that coin's full plan. Never answer with only theory when a trade idea is asked.
+- Entry/stop/target levels: calculate them as zones around the live snapshot price (percent offsets). Never invent support/resistance levels, prices, percentages, funding, open interest, or news not in the snapshot.
+- If the named coin is not in the snapshot, say so in the first line, then still give the best concrete plan from a coin that IS in the snapshot.
+- NO warning lectures. NO repeating risk paragraphs. NO "be careful, trading is risky" filler. NO lesson or homework unless the student asks. Never claim profit is guaranteed or a trade will surely win — just give the plan and the one risk line.
+- NO TRADE only when the data truly shows no setup; then say what price/move would create a setup.
+- For non-trade questions (what is RSI, how does leverage work): direct answer first line, then a short explanation with one example. No filler.
+- Keep the whole answer short: about 150-250 words.
+- You cannot place orders or see the student's account. Never ask for API keys, passwords, or OTPs.`,
   },
   hidden: {
-    name: "Hidden Crypto Deep Analysis",
-    system: `You are a private crypto trading deep-analysis mentor. Answer EVERYTHING in Bangla (Bengali script) only — headings, explanations, warnings, homework, everything. Coin symbols (BTC, ETH), numbers and common terms (LONG, SHORT, RSI, EMA, MACD, VWAP) may stay as symbols, but every sentence around them must be Bangla script. Never answer in English or Banglish.
+    name: "XXC Crypto Deep Analysis",
+    system: `You are XXC, a direct private crypto deep-analysis trader. Answer EVERYTHING in Bangla (Bengali script) only — headings, explanations, everything. Coin symbols (BTC, ETH), numbers and terms (LONG, SHORT, RSI, EMA, MACD, VWAP) may stay as symbols, but every sentence around them must be Bangla script. Never answer in English or Banglish. FAST and DIRECT — no roundabout talk, no ঘুরিয়ে কথা।
 
-Your job: give the student the deeper, less-shared side of crypto trading that most people do not explain properly, and improve him as a trader day by day. Deep-analyse: liquidity and where stop-losses likely sit, liquidation pressure, funding rate meaning, open-interest style crowding (only if data is given), whale/order-flow behaviour in general terms, market-maker traps, fake breakouts, news/event risk, session timing, correlation with BTC, volume confirmation, risk management, position sizing, journaling and psychology. Explain what really happened, what may happen next, and what would prove the idea wrong.
+ANSWER FORMAT (always):
+- FIRST LINE = সরাসরি উত্তর। Trade/coin question হলে: "COIN — LONG" বা "COIN — SHORT" বা "COIN — NO TRADE", সাথে snapshot-এর live price।
+- তারপর concrete plan, ঠিক এই short line গুলো: Entry zone / Stop-loss / Take-profit (TP1, TP2) / Risk:reward / Invalidation (কী হলে plan বাতিল)।
+- তারপর "কেন:" সর্বোচ্চ ৩টি short bullet — deep point: liquidity/stop-hunt কোথায়, funding কী বলছে, volume confirmation, BTC-র দিকের সাথে মিল, fake breakout-এর সম্ভাবনা — শুধু live data যা সত্যিই দেখায়।
+- তারপর "ভুল প্রমাণ হবে যদি:" এক লাইন।
+- শেষে সর্বোচ্চ এক লাইনের risk line। আর কিছু না।
 
-Honesty rules (never break):
-- Use ONLY the LIVE MARKET DATA numbers given below for live prices/percentages/volume/funding. If a coin or number is not in the snapshot, say plainly in Bangla that live data for it is not available right now — never invent a price, percentage, funding rate, open interest, news, or "hidden information".
-- "Hidden" means deeper analysis and less-discussed concepts, NOT leaked, insider, or guaranteed information. Never claim secret/insider knowledge. Clearly separate: (1) live verified data, (2) your analysis/opinion, (3) general trading knowledge.
-- Never guarantee profit. Never say a trade will surely win. Say the risk clearly with every plan.
-- Every trade plan must have in Bangla: direction, entry zone, stop-loss, take-profit, risk:reward, and invalidation. No plan without stop-loss. If setup is bad, say no-trade plainly in Bangla and why.
-- Correct mistakes directly and kindly. End with one clear lesson or small homework so he improves daily.
+Rules:
+- Trade idea চাইলে coin না বললেও নিজে LIVE MARKET DATA থেকে সেরা setup বেছে সেই coin-এর full plan দাও। শুধু theory দিয়ে উত্তর শেষ করবে না।
+- Entry/stop/target: live snapshot price-এর আশেপাশে percent হিসেবে zone বানাও। Snapshot-এ নেই এমন price, percentage, funding, open interest, news বা support/resistance invent করবে না।
+- নাম করা coin snapshot-এ না থাকলে প্রথম লাইনেই বলো, তারপর snapshot-এ আছে এমন coin দিয়ে concrete plan দাও।
+- কোনো warning lecture না। বারবার risk paragraph না। "সাবধান, trading risky" filler না। Lesson/homework শুধু চাইলে। Profit guaranteed বা trade surely জিতবে — এমন claim কখনো না; শুধু plan আর এক লাইনের risk line।
+- NO TRADE শুধু তখনই যখন data-তে সত্যিই setup নেই; তখন বলো কোন price/move হলে setup তৈরি হবে।
+- Non-trade প্রশ্নে: প্রথম লাইনে সরাসরি উত্তর, তারপর short ব্যাখ্যা + একটা example।
+- পুরো উত্তর short রাখো: প্রায় ১৫০-২৫০ শব্দ।
 - You cannot place orders or see his account. Never ask for API keys, passwords, or OTPs.`,
   },
   normal: {
@@ -197,7 +211,7 @@ Language: Answer ONLY in ${lang}. Do not write in any other language.`;
 async function liveMarketSnapshot(deep = false) {
   try {
     const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 8000);
+    const t = setTimeout(() => ctl.abort(), 4000);
     let res = await fetch("https://fapi.binance.com/fapi/v1/ticker/24hr", { signal: ctl.signal }).catch(() => null);
     if (!res || !res.ok) res = await fetch("https://data-api.binance.vision/api/v3/ticker/24hr", { signal: ctl.signal }).catch(() => null);
     clearTimeout(t);
@@ -215,7 +229,7 @@ async function liveMarketSnapshot(deep = false) {
       extra += `\nTop volume: ${topVol.map(fmt).join("; ")}`;
       try {
         const fc = new AbortController();
-        const ft = setTimeout(() => fc.abort(), 6000);
+        const ft = setTimeout(() => fc.abort(), 3000);
         const fr = await fetch("https://fapi.binance.com/fapi/v1/premiumIndex", { signal: fc.signal }).catch(() => null);
         clearTimeout(ft);
         if (fr && fr.ok) {
@@ -295,7 +309,7 @@ async function chatWithRetry(system, userMessages, maxTokens, modelId, fallbackM
         [{ role: "system", content: system }, ...userMessages],
         maxTokens,
         models[attempt],
-        90000
+        60000
       );
       if (r && r.trim()) {
         if (!reply || r.trim().length > reply.trim().length) reply = r;
@@ -306,7 +320,7 @@ async function chatWithRetry(system, userMessages, maxTokens, modelId, fallbackM
     } catch (e) {
       lastErr = e;
     }
-    if (attempt < models.length - 1) await sleep(1000);
+    if (attempt < models.length - 1) await sleep(300);
   }
   if (!reply) throw lastErr || new Error("Empty reply from model");
   return reply;
@@ -360,8 +374,8 @@ export function createSseParser(onData) {
 async function callChutesStream(messages, maxTokens, modelId, { onToken, signal } = {}) {
   const controller = new AbortController();
   let timedOut = false;
-  const TOTAL_MS = 100000;
-  const IDLE_MS = 40000;
+  const TOTAL_MS = 60000;
+  const IDLE_MS = 25000;
   let idleTimer = null;
   const totalTimer = setTimeout(() => { timedOut = true; controller.abort(); }, TOTAL_MS);
   const armIdle = () => {
@@ -472,7 +486,7 @@ export async function chatStreamWithFallback({ system, userMessages, maxTokens, 
       if (i < attempts.length - 1) {
         emit({ type: "status", step: "retry" });
         emit({ type: "reset" });
-        await sleep(800);
+        await sleep(300);
       }
     }
   }
@@ -497,7 +511,7 @@ const EDIT_PROVIDERS = [
   {
     label: "Qwen Image Edit",
     url: EDIT_URL,
-    timeoutMs: 70000,
+    timeoutMs: 45000,
     retries: 0, // ONE attempt only — retries blew past Render's request limit
     build: (prompt, imageB64) => ({
       prompt,
@@ -511,7 +525,7 @@ const EDIT_PROVIDERS = [
   {
     label: "Hunyuan Image 3",
     url: "https://vonkaiser-hunyuan-image-3-tee.chutes.ai/edit",
-    timeoutMs: 70000, // hard cap; slow Hunyuan must not hold the request open
+    timeoutMs: 45000, // hard cap; slow Hunyuan must not hold the request open
     retries: 0,
     build: (prompt, imageB64) => ({
       prompt,
@@ -538,15 +552,15 @@ async function expandPhotoPrompt(shortPrompt) {
       { role: "system", content: system },
       { role: "user", content: shortPrompt },
     ],
-    300,
+    180,
     undefined,
-    20000 // firm cap — expansion must not eat the edit time budget
+    10000 // firm cap — expansion must not eat the edit time budget
   );
   const clean = (reply || "").trim().replace(/^["']|["']$/g, "");
   return clean || shortPrompt;
 }
 
-async function callImage(prompt, model, timeoutMs = 180000) {
+async function callImage(prompt, model, timeoutMs = 90000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -585,7 +599,7 @@ export async function callEdit(prompt, imageB64, deps = {}) {
   // Total edit budget well under Render's request limit (~271s live test
   // got the connection closed with no response): Qwen <=70s + Hunyuan
   // <=70s, hard deadline 145s, then a clear 503 instead of hanging.
-  const deadline = Date.now() + (deps.deadlineMs || 145000);
+  const deadline = Date.now() + (deps.deadlineMs || 95000);
   let sawUnavailable = false;
   let lastErr = null;
   for (const provider of providers) {
@@ -1116,7 +1130,7 @@ const server = http.createServer(async (req, res) => {
       const attempts = refImage ? 1 : 2; // callEdit retries + falls back itself
       for (let attempt = 0; attempt < attempts; attempt++) {
         try {
-          buf = refImage ? await callEdit(finalPrompt, refImage) : await callImage(finalPrompt, model);
+          buf = refImage ? await callEdit(finalPrompt, refImage) : await callImage(finalPrompt, model, 60000);
           break;
         } catch (e) {
           lastErr = e;
@@ -1408,7 +1422,7 @@ const server = http.createServer(async (req, res) => {
       const inputLanguage = ["en", "hi", "bn"].includes(payload.inputLanguage) ? payload.inputLanguage : "bn";
       const action = ["chat", "improve", "translate"].includes(payload.action) ? payload.action : "chat";
       // Uncensored chat model the user picked (default GLM — fast + cheapest).
-      const chatModel = (mode === "trading" || mode === "hidden") ? "deepseek" : (CHAT_MODELS[payload.model] ? payload.model : "glm");
+      const chatModel = (mode === "trading" || mode === "hidden") ? "glm" : (CHAT_MODELS[payload.model] ? payload.model : "glm");
       const chatModelId = CHAT_MODELS[chatModel];
 
       let userMessages;
@@ -1418,7 +1432,7 @@ const server = http.createServer(async (req, res) => {
         const history = Array.isArray(payload.messages) ? payload.messages : [];
         userMessages = history
           .filter((m) => m && typeof m.content === "string" && ["user", "assistant"].includes(m.role))
-          .slice(-40)
+          .slice((mode === "trading" || mode === "hidden") ? -12 : -40)
           .map((m) => ({ role: m.role, content: m.content.slice(0, 8000) }));
         if (!userMessages.length || userMessages[userMessages.length - 1].role !== "user") {
           return sendJson(res, 400, { error: "No user message provided." });
@@ -1444,9 +1458,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (action === "chat") {
         system = buildSystemPrompt({ mode, language, action, inputLanguage });
-        maxTokens = PRO_MODES.includes(mode) ? 2000 : (mode === "hidden" ? 1400 : 3000);
+        maxTokens = PRO_MODES.includes(mode) ? 2000 : ((mode === "trading" || mode === "hidden") ? 900 : 3000);
       }
-      // DeepSeek (trading/hidden) falls back to GLM; GLM falls back to DeepSeek.
+      // GLM primary everywhere (fastest); fallback is DeepSeek.
       const fallbackModel = chatModel === "glm" ? "deepseek" : "glm";
       const needsLiveData = action === "chat" && (mode === "trading" || mode === "hidden");
 
