@@ -11,6 +11,7 @@ import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = join(__dirname, "public");
@@ -1064,6 +1065,167 @@ function readBody(req) {
   });
 }
 
+
+// ---------------------------------------------------------------------------
+// Background jobs (v4.17): chat + photo work continues server-side even
+// if the browser is closed/backgrounded. POST creates a job and returns
+// its id immediately; the client polls GET /api/job/:id and can resume
+// polling after a reload (pending job id saved in localStorage).
+// In-memory store is fine for the single Render instance; jobs expire
+// after 30 minutes. Client disconnect NEVER aborts a job's upstream call.
+// ---------------------------------------------------------------------------
+const JOBS = new Map();
+const JOB_TTL_MS = 30 * 60 * 1000;
+function friendlyError(e) {
+  const msg = (e && (e.userMessage || e.message)) || "Something went wrong. Please try again.";
+  if (/fetch is aborted|aborterror|the operation was aborted/i.test(msg) || (e && e.name === "AbortError")) {
+    return "Model onek slow chilo, answer ase nai — abar pathao.";
+  }
+  return msg;
+}
+function pruneJobs() {
+  const now = Date.now();
+  for (const [id, job] of JOBS) if (now - job.createdAt > JOB_TTL_MS) JOBS.delete(id);
+}
+const jobPruneTimer = setInterval(pruneJobs, 60000);
+if (jobPruneTimer.unref) jobPruneTimer.unref();
+function createJob(kind, clientJobId, runner) {
+  pruneJobs();
+  const id = (typeof clientJobId === "string" && /^[A-Za-z0-9-]{8,64}$/.test(clientJobId))
+    ? clientJobId : randomUUID();
+  const existing = JOBS.get(id);
+  if (existing) return existing; // idempotent resubmit — never run twice
+  const job = { id, kind, status: "working", step: "start", partial: "", result: null, error: null, createdAt: Date.now(), updatedAt: Date.now() };
+  JOBS.set(id, job);
+  const emit = (ev) => {
+    job.updatedAt = Date.now();
+    if (!ev) return;
+    if (ev.type === "status") job.step = ev.step;
+    else if (ev.type === "token") { job.partial += ev.text || ""; job.step = "writing"; }
+    else if (ev.type === "reset") job.partial = "";
+  };
+  // Fire and forget: deliberately NOT tied to any client connection.
+  (async () => {
+    try {
+      job.result = await runner(emit);
+      job.status = "done";
+      job.step = "done";
+    } catch (e) {
+      job.status = "error";
+      job.step = "error";
+      job.error = friendlyError(e);
+      job.errorStatus = (e && e.status) || (e && e.editUnavailable ? 503 : 502);
+      if (job.partial && job.partial.trim()) job.result = { reply: job.partial, partial: true };
+    } finally {
+      job.updatedAt = Date.now();
+    }
+  })();
+  return job;
+}
+function jobView(job) {
+  return {
+    id: job.id, kind: job.kind, status: job.status, step: job.step,
+    partial: job.partial || "", result: job.result, error: job.error,
+    createdAt: job.createdAt, updatedAt: job.updatedAt,
+  };
+}
+function httpError(status, message) {
+  const e = new Error(message); e.status = status; return e;
+}
+
+async function processChat(payload, emit) {
+  const mode = typeof payload.mode === "string" && MODES[payload.mode] ? payload.mode : "normal";
+  if (mode === "hidden" && payload.password !== SITE_PASSWORD) throw httpError(401, "Wrong password.");
+  if (!CHUTES_API_KEY) throw httpError(500, "Server misconfigured: CHUTES_API_KEY is not set.");
+  const language = ["en", "hi", "bn"].includes(payload.language) ? payload.language : "en";
+  const inputLanguage = ["en", "hi", "bn"].includes(payload.inputLanguage) ? payload.inputLanguage : "bn";
+  const action = ["chat", "improve", "translate"].includes(payload.action) ? payload.action : "chat";
+  const chatModel = (mode === "trading" || mode === "hidden") ? "glm" : (CHAT_MODELS[payload.model] ? payload.model : "glm");
+  const chatModelId = CHAT_MODELS[chatModel];
+  let userMessages; let system; let maxTokens;
+  if (action === "chat") {
+    const history = Array.isArray(payload.messages) ? payload.messages : [];
+    userMessages = history
+      .filter((m) => m && typeof m.content === "string" && ["user", "assistant"].includes(m.role))
+      .slice((mode === "trading" || mode === "hidden") ? -12 : -40)
+      .map((m) => ({ role: m.role, content: m.content.slice(0, 8000) }));
+    if (!userMessages.length || userMessages[userMessages.length - 1].role !== "user") {
+      throw httpError(400, "No user message provided.");
+    }
+    system = buildSystemPrompt({ mode, language, action, inputLanguage });
+    maxTokens = PRO_MODES.includes(mode) ? 2000 : ((mode === "trading" || mode === "hidden") ? 900 : 3000);
+  } else {
+    const text = typeof payload.text === "string" ? payload.text.trim() : "";
+    if (!text) throw httpError(400, "No text provided.");
+    const targetLanguage = ["en", "hi", "bn"].includes(payload.targetLanguage) ? payload.targetLanguage : language;
+    userMessages = [{ role: "user", content: action === "translate"
+      ? `Translate this text into ${LANG_NAMES[targetLanguage]}:\n\n${text.slice(0, 8000)}`
+      : `Improve this draft message:\n\n${text.slice(0, 8000)}` }];
+    system = buildSystemPrompt({ mode, language: targetLanguage, action, inputLanguage });
+    maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 2000 : 3000;
+  }
+  const fallbackModel = chatModel === "glm" ? "deepseek" : "glm";
+  const needsLiveData = action === "chat" && (mode === "trading" || mode === "hidden");
+  if (emit) emit({ type: "status", step: "start" });
+  if (needsLiveData) {
+    if (emit) emit({ type: "status", step: "live-data" });
+    system += await liveMarketSnapshot(mode === "hidden");
+  }
+  if (!emit) {
+    const reply = await chatWithRetry(system, userMessages, maxTokens, chatModelId, CHAT_MODELS[fallbackModel]);
+    return { reply, model: chatModel };
+  }
+  // No signal passed: a client disconnect must not abort the job.
+  const result = await chatStreamWithFallback({
+    system, userMessages, maxTokens,
+    primaryModel: chatModel, fallbackModel, emit,
+  });
+  return { reply: result.reply, model: result.model, partial: !!result.partial };
+}
+
+async function processImage(payload, emit) {
+  if (!CHUTES_API_KEY) throw httpError(500, "Server misconfigured: CHUTES_API_KEY is not set.");
+  const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
+  if (!prompt) throw httpError(400, "Write a photo prompt first.");
+  let refImage = typeof payload.image === "string" ? payload.image.trim() : "";
+  refImage = refImage.replace(/^data:image\/[a-z]+;base64,/, "");
+  if (refImage && refImage.length > 5_000_000) throw httpError(400, "Reference photo is too large.");
+  const model = refImage ? "reference" : (IMAGE_MODELS[payload.model] ? payload.model : "flux");
+  const editLike = /\b(document|paper|table|printed|keep (the )?(same|everything)|do not change|only the scene|edit|change|add|remove)\b/i.test(prompt);
+  const isEdit = refImage && (payload.edit === true || editLike);
+  let finalPrompt = prompt.slice(0, 2000);
+  if (emit) emit({ type: "status", step: "photo-upload" });
+  if (!isEdit && finalPrompt.split(/\s+/).length < 15) {
+    try { finalPrompt = await expandPhotoPrompt(finalPrompt); } catch (e) { /* use original */ }
+  }
+  if (refImage) {
+    finalPrompt = isEdit
+      ? "Edit this photo. Apply ONLY the requested change. Keep every word, number, letter, logo, layout and all other details exactly the same, clear and readable. " + finalPrompt
+      : "Keep the exact same face and identity of the person in the reference photo. " + finalPrompt;
+  }
+  if (emit) emit({ type: "status", step: refImage ? "photo-edit" : "photo-generate" });
+  let buf = null; let lastErr = null;
+  const attempts = refImage ? 1 : 2;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      buf = refImage ? await callEdit(finalPrompt, refImage) : await callImage(finalPrompt, model, 60000);
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (attempt === 0 && attempts > 1) { if (emit) emit({ type: "status", step: "photo-slow" }); await sleep(2000); }
+    }
+  }
+  if (!buf) {
+    const msg = (lastErr && lastErr.userMessage) ||
+      (refImage ? "Reference photo edit failed. Try again after some minutes."
+                : "Photo model failed. Try Generate photo again.");
+    const err = httpError(lastErr && lastErr.editUnavailable ? 503 : 502, msg);
+    err.userMessage = msg;
+    throw err;
+  }
+  return { image: "data:image/jpeg;base64," + buf.toString("base64"), model, prompt: finalPrompt };
+}
+
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
@@ -1082,6 +1244,12 @@ const server = http.createServer(async (req, res) => {
     if (reqPath.startsWith("/api/") && req.headers["x-site-password"] !== SITE_PASSWORD) {
       return sendJson(res, 401, { error: "Wrong password." });
     }
+    if (req.method === "GET" && reqPath.startsWith("/api/job/")) {
+      pruneJobs();
+      const job = JOBS.get(decodeURIComponent(reqPath.slice("/api/job/".length)));
+      if (!job) return sendJson(res, 404, { error: "Job not found — server restart hoyeche, abar pathao." });
+      return sendJson(res, 200, jobView(job));
+    }
     if (req.method === "GET" && req.url.split("?")[0] === "/api/health") {
       // The health check names the default model by its Ishan name only —
       // the original model names are never shown anywhere.
@@ -1089,70 +1257,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && req.url.split("?")[0] === "/api/image") {
-      if (!CHUTES_API_KEY) {
-        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
-      }
       let payload;
+      try { payload = JSON.parse(await readBody(req)); }
+      catch { return sendJson(res, 400, { error: "Invalid JSON body." }); }
+      if (payload.job === true) {
+        const job = createJob("image", payload.clientJobId, (emit) => processImage(payload, emit));
+        return sendJson(res, 202, { jobId: job.id, status: job.status });
+      }
       try {
-        payload = JSON.parse(await readBody(req));
-      } catch {
-        return sendJson(res, 400, { error: "Invalid JSON body." });
+        return sendJson(res, 200, await processImage(payload, null));
+      } catch (e) {
+        return sendJson(res, e.status || 502, { error: friendlyError(e) });
       }
-      const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
-      if (!prompt) return sendJson(res, 400, { error: "Write a photo prompt first." });
-      // Reference photo (data URL or raw base64) the user uploaded: with
-      // one, the edit chute keeps the same face; without one, the picked
-      // text-to-image model runs as before.
-      let refImage = typeof payload.image === "string" ? payload.image.trim() : "";
-      refImage = refImage.replace(/^data:image\/[a-z]+;base64,/, "");
-      if (refImage && refImage.length > 5_000_000) {
-        return sendJson(res, 400, { error: "Reference photo is too large." });
-      }
-      const model = refImage ? "reference" : (IMAGE_MODELS[payload.model] ? payload.model : "flux");
-      // Editing a photo (payload.edit): the prompt is an instruction
-      // ("change the dress to blue") — send it as-is, do NOT expand it
-      // into a scene description. A reference face (no edit flag) keeps
-      // the expansion, since that prompt describes a new scene.
-      const editLike = /\b(document|paper|table|printed|keep (the )?(same|everything)|do not change|only the scene|edit|change|add|remove)\b/i.test(prompt);
-      const isEdit = refImage && (payload.edit === true || editLike);
-      let finalPrompt = prompt.slice(0, 2000);
-      if (!isEdit && finalPrompt.split(/\s+/).length < 15) {
-        try {
-          finalPrompt = await expandPhotoPrompt(finalPrompt);
-        } catch (e) {
-          /* expansion failed — generate from the original prompt */
-        }
-      }
-      if (refImage) {
-        finalPrompt = isEdit
-          ? "Edit this photo. Apply ONLY the requested change. Keep every word, number, letter, logo, layout and all other details exactly the same, clear and readable. " + finalPrompt
-          : "Keep the exact same face and identity of the person in the reference photo. " + finalPrompt;
-      }
-      let buf = null;
-      let lastErr = null;
-      const attempts = refImage ? 1 : 2; // callEdit retries + falls back itself
-      for (let attempt = 0; attempt < attempts; attempt++) {
-        try {
-          buf = refImage ? await callEdit(finalPrompt, refImage) : await callImage(finalPrompt, model, 60000);
-          break;
-        } catch (e) {
-          lastErr = e;
-          if (attempt === 0 && attempts > 1) await sleep(2000);
-        }
-      }
-      if (!buf) {
-        // Clear, specific error — never the generic "Something went wrong".
-        const msg = (lastErr && lastErr.userMessage) ||
-          (refImage
-            ? "Reference photo edit failed. Try again after some minutes."
-            : "Photo model failed. Try Generate photo again.");
-        return sendJson(res, lastErr && lastErr.editUnavailable ? 503 : 502, { error: msg });
-      }
-      return sendJson(res, 200, {
-        image: "data:image/jpeg;base64," + buf.toString("base64"),
-        model,
-        prompt: finalPrompt,
-      });
     }
 
     // ULTRA poster (v4.7): the server NEVER asks an image model to draw
@@ -1408,72 +1524,19 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && req.url.split("?")[0] === "/api/chat") {
       let payload;
-      try {
-        payload = JSON.parse(await readBody(req));
-      } catch {
-        return sendJson(res, 400, { error: "Invalid JSON body." });
+      try { payload = JSON.parse(await readBody(req)); }
+      catch { return sendJson(res, 400, { error: "Invalid JSON body." }); }
+      // Background job mode (default from the app): return the job id
+      // immediately; work continues even if the browser closes.
+      if (payload.job === true) {
+        const job = createJob("chat", payload.clientJobId, (emit) => processChat(payload, emit));
+        return sendJson(res, 202, { jobId: job.id, status: job.status });
       }
-
-      const mode = typeof payload.mode === "string" && MODES[payload.mode] ? payload.mode : "normal";
-      if (mode === "hidden" && payload.password !== SITE_PASSWORD) {
-        return sendJson(res, 401, { error: "Wrong password." });
-      }
-      if (!CHUTES_API_KEY) {
-        return sendJson(res, 500, { error: "Server misconfigured: CHUTES_API_KEY is not set." });
-      }
-      const language = ["en", "hi", "bn"].includes(payload.language) ? payload.language : "en";
-      const inputLanguage = ["en", "hi", "bn"].includes(payload.inputLanguage) ? payload.inputLanguage : "bn";
-      const action = ["chat", "improve", "translate"].includes(payload.action) ? payload.action : "chat";
-      // Uncensored chat model the user picked (default GLM — fast + cheapest).
-      const chatModel = (mode === "trading" || mode === "hidden") ? "glm" : (CHAT_MODELS[payload.model] ? payload.model : "glm");
-      const chatModelId = CHAT_MODELS[chatModel];
-
-      let userMessages;
-      let system;
-      let maxTokens;
-      if (action === "chat") {
-        const history = Array.isArray(payload.messages) ? payload.messages : [];
-        userMessages = history
-          .filter((m) => m && typeof m.content === "string" && ["user", "assistant"].includes(m.role))
-          .slice((mode === "trading" || mode === "hidden") ? -12 : -40)
-          .map((m) => ({ role: m.role, content: m.content.slice(0, 8000) }));
-        if (!userMessages.length || userMessages[userMessages.length - 1].role !== "user") {
-          return sendJson(res, 400, { error: "No user message provided." });
-        }
-      } else {
-        const text = typeof payload.text === "string" ? payload.text.trim() : "";
-        if (!text) return sendJson(res, 400, { error: "No text provided." });
-        const targetLanguage = ["en", "hi", "bn"].includes(payload.targetLanguage)
-          ? payload.targetLanguage
-          : language;
-        userMessages = [
-          {
-            role: "user",
-            content:
-              action === "translate"
-                ? `Translate this text into ${LANG_NAMES[targetLanguage]}:\n\n${text.slice(0, 8000)}`
-                : `Improve this draft message:\n\n${text.slice(0, 8000)}`,
-          },
-        ];
-        // For translate, the system prompt must name the TARGET language.
-        system = buildSystemPrompt({ mode, language: targetLanguage, action, inputLanguage });
-        maxTokens = action === "improve" && PRO_MODES.includes(mode) ? 2000 : 3000;
-      }
-      if (action === "chat") {
-        system = buildSystemPrompt({ mode, language, action, inputLanguage });
-        maxTokens = PRO_MODES.includes(mode) ? 2000 : ((mode === "trading" || mode === "hidden") ? 900 : 3000);
-      }
-      // GLM primary everywhere (fastest); fallback is DeepSeek.
-      const fallbackModel = chatModel === "glm" ? "deepseek" : "glm";
-      const needsLiveData = action === "chat" && (mode === "trading" || mode === "hidden");
-
       if (payload.stream !== true) {
-        if (needsLiveData) system += await liveMarketSnapshot(mode === "hidden");
-        const reply = await chatWithRetry(system, userMessages, maxTokens, chatModelId, CHAT_MODELS[fallbackModel]);
-        return sendJson(res, 200, { reply, model: chatModel });
+        try { return sendJson(res, 200, await processChat(payload, null)); }
+        catch (e) { return sendJson(res, e.status || 500, { error: friendlyError(e) }); }
       }
-
-      // Live streaming: step-by-step status + tokens as they arrive.
+      // Legacy live streaming (kept for compatibility).
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
@@ -1481,34 +1544,13 @@ const server = http.createServer(async (req, res) => {
         "X-Accel-Buffering": "no",
       });
       if (typeof res.flushHeaders === "function") res.flushHeaders();
-      const emit = (obj) => {
-        if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
-      };
-      const heartbeat = setInterval(() => {
-        if (!res.writableEnded) res.write(": ping\n\n");
-      }, 10000);
-      const abort = new AbortController();
-      req.on("close", () => { if (!res.writableEnded) abort.abort(); });
+      const emit = (obj) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`); };
+      const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(": ping\n\n"); }, 10000);
       try {
-        emit({ type: "status", step: "start" });
-        if (needsLiveData) {
-          emit({ type: "status", step: "live-data" });
-          system += await liveMarketSnapshot(mode === "hidden");
-        }
-        const result = await chatStreamWithFallback({
-          system,
-          userMessages,
-          maxTokens,
-          primaryModel: chatModel,
-          fallbackModel,
-          emit,
-          signal: abort.signal,
-        });
+        const result = await processChat(payload, emit);
         emit({ type: "done", reply: result.reply, model: result.model, partial: !!result.partial });
       } catch (e) {
-        if (!abort.signal.aborted) {
-          emit({ type: "error", error: e.message || "Model failed — abar try koro" });
-        }
+        emit({ type: "error", error: friendlyError(e) });
       } finally {
         clearInterval(heartbeat);
         if (!res.writableEnded) res.end();
