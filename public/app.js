@@ -40,8 +40,8 @@
     officer: { name: "IT Officer", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     care: { name: "Wedom Care", subtitle: "Write your draft — get a short professional reply", placeholder: "Write your message in your language...", hint: "Write your draft in your language. You will get a short professional reply in the language you choose — only as much as needed, nothing extra." },
     normal: { name: "Normal", subtitle: "Ask anything — or tap Photo or Poster to create", placeholder: "Ask anything, or write a photo prompt...", hint: "You are chatting with the Normal expert. Tap Photo above to generate a photo from any prompt, or Poster to make a Facebook ad poster — just tell me what you want in Bangla or English and I'll build it, then keep improving it until you like it. Upload a Reference photo to keep the same face in every photo." },
-    trading: { name: "Trading", subtitle: "Crypto trading — sotti kotha, live market", placeholder: "Trading niye jiges koro, ba mic a Bangla bolo...", hint: "Ami tomar crypto trading mentor. Mic button a tap kore Bangla bolo, ba likhe jiges koro. Ami live Binance Futures data dekhe sotti kotha bolbo — profit guarantee dibo na, risk soho sob bujhiye dibo, ar din a din tomake boro trader banabo." },
-    hidden: { name: "গোপন", subtitle: "গোপন ক্রিপ্টো গভীর বিশ্লেষণ — লাইভ ডেটা", placeholder: "ক্রিপ্টো ট্রেডিং নিয়ে প্রশ্ন লিখুন...", hint: "এটি গোপন ক্রিপ্টো গভীর বিশ্লেষণের জায়গা। লাইভ বাজার ডেটা দেখে গভীর বিশ্লেষণ, কম আলোচিত বিষয় আর ঝুঁকিসহ সত্য কথা বাংলায় বুঝিয়ে দেওয়া হবে। লাভের কোনো গ্যারান্টি নেই।" },
+    trading: { name: "Trading", subtitle: "Crypto trading — sotti kotha, live market", placeholder: "Trading niye jiges koro, ba mic a Bangla bolo...", hint: "Trading: live data dekhe direct answer — kon coin, LONG na SHORT, entry, stop-loss, take-profit. Mic a Bangla bolo ba likhe jiges koro." },
+    hidden: { name: "XXC", subtitle: "XXC — ক্রিপ্টো গভীর বিশ্লেষণ, লাইভ ডেটা", placeholder: "ক্রিপ্টো ট্রেডিং নিয়ে প্রশ্ন লিখুন...", hint: "XXC: লাইভ ডেটা দেখে সরাসরি উত্তর — কোন coin, LONG না SHORT, entry, stop-loss, take-profit সব বাংলায়।" },
     voice: { name: "Voice", subtitle: "Write the text — I'll speak it out loud", placeholder: "Write the text to speak...", hint: "Write any text and tap Send — I'll speak it in the voice you pick below." },
   };
   var PRO_MODES = ["lawyer", "officer", "care"];
@@ -1242,7 +1242,7 @@
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ prompt: prompt, model: model, image: editImage || undefined, edit: isEdit || undefined }),
-      }, 185000, "Photo model onek slow — abar Generate photo tap koro.");
+      }, 125000, "Photo model onek slow — abar Generate photo tap koro.");
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(data.error || ("Request failed (" + res.status + ")"));
       photoTimers.forEach(clearTimeout);
