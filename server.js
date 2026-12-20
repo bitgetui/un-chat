@@ -251,6 +251,12 @@ async function liveMarketSnapshot(deep = false) {
 // ---------------------------------------------------------------------------
 // Chutes call
 // ---------------------------------------------------------------------------
+function extractMessageContent(data) {
+  const c = data?.choices?.[0]?.message?.content ?? data?.choices?.[0]?.text ?? "";
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return c.map((x) => typeof x === "string" ? x : (x?.text || "")).join("");
+  return "";
+}
 async function callChutes(messages, maxTokens = 3000, modelId, timeoutMs = 120000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -274,8 +280,8 @@ async function callChutes(messages, maxTokens = 3000, modelId, timeoutMs = 12000
       const msg = data?.error?.message || data?.message || `Chutes error ${res.status}`;
       throw new Error(msg);
     }
-    const reply = data?.choices?.[0]?.message?.content;
-    if (!reply) throw new Error("Empty reply from model");
+    const reply = extractMessageContent(data);
+    if (!reply || !reply.trim()) throw new Error("Empty reply from model");
     return reply;
   } finally {
     clearTimeout(timer);
@@ -305,13 +311,19 @@ function sleep(ms) {
 async function chatWithRetry(system, userMessages, maxTokens, modelId, fallbackModelId) {
   const models = [modelId];
   if (fallbackModelId && fallbackModelId !== modelId) models.push(fallbackModelId);
+  // Empty replies are usually reasoning tokens eating max_tokens before
+  // any visible content. Rescue: retry both models with a much larger
+  // token budget instead of showing "Empty reply from model".
+  const tokenBudgets = models.map(() => maxTokens);
+  models.push(modelId); tokenBudgets.push(Math.max(maxTokens * 3, 6000));
+  if (fallbackModelId && fallbackModelId !== modelId) { models.push(fallbackModelId); tokenBudgets.push(Math.max(maxTokens * 3, 6000)); }
   let reply = "";
   let lastErr = null;
   for (let attempt = 0; attempt < models.length; attempt++) {
     try {
       const r = await callChutes(
         [{ role: "system", content: system }, ...userMessages],
-        maxTokens,
+        tokenBudgets[attempt],
         models[attempt],
         60000
       );
@@ -495,6 +507,18 @@ export async function chatStreamWithFallback({ system, userMessages, maxTokens, 
     }
   }
   if (bestPartial.trim()) return { reply: bestPartial, model: primaryModel, partial: true };
+  // Stream came back empty on both models (reasoning-only / provider
+  // hiccup): rescue with non-stream calls at a larger token budget.
+  for (const attempt of attempts) {
+    try {
+      emit({ type: "status", step: "retry" });
+      const reply = await callChutes(
+        [{ role: "system", content: system }, ...userMessages],
+        Math.max(maxTokens * 3, 6000), attempt.id, 90000
+      );
+      if (reply && reply.trim()) { emit({ type: "token", text: reply }); return { reply, model: attempt.key }; }
+    } catch (e) { lastErr = e; }
+  }
   throw lastErr || new Error("Empty reply from model");
 }
 
@@ -1146,7 +1170,8 @@ async function processChat(payload, emit) {
   if (action === "chat") {
     const history = Array.isArray(payload.messages) ? payload.messages : [];
     userMessages = history
-      .filter((m) => m && typeof m.content === "string" && ["user", "assistant"].includes(m.role))
+      .filter((m) => m && typeof m.content === "string" && ["user", "assistant"].includes(m.role)
+        && !/^Sorry, something went wrong:/i.test(m.content.trim()))
       .slice((mode === "trading" || mode === "hidden") ? -12 : -40)
       .map((m) => ({ role: m.role, content: m.content.slice(0, 8000) }));
     if (!userMessages.length || userMessages[userMessages.length - 1].role !== "user") {
